@@ -28,6 +28,39 @@ const CUTAWAY_OPTIONS: { id: FloorLevel; label: string }[] = [
   { id: 'lower', label: 'Lower closet' },
 ]
 
+const VIEWER_GUIDE_STEPS = [
+  {
+    num: '01',
+    title: 'Orbit, Zoom & Compass',
+    desc: 'Drag anywhere to rotate 360° around the house and wide estate. Scroll or pinch to zoom in/out, right-drag to pan, and click the N compass to align North.',
+  },
+  {
+    num: '02',
+    title: 'Top View Modes',
+    desc: 'Switch anytime between Earth Map (satellite dive to Davao), 3D View (full dollhouse), Walk (step inside rooms), and Plan (top-down blueprint).',
+  },
+  {
+    num: '03',
+    title: 'Smooth Floor Slicing',
+    desc: 'Click Roof off, Full house, 2F + Balcony, Ground floor, or Lower closet to gently lift and fade upper levels so you can inspect every level clearly.',
+  },
+  {
+    num: '04',
+    title: 'Glowing Room Pins',
+    desc: 'Hover any glowing amber pin on the 3D model to preview the room name, then click to glide inside. Tap white-ring detail dots to read architectural notes.',
+  },
+  {
+    num: '05',
+    title: 'Real Photos & HD Videos',
+    desc: 'In Walk mode, toggle between 3D Interior and Real Photos in the right dock. Use the ‹ / › arrows or bottom dots to browse angles and play walkthrough clips.',
+  },
+  {
+    num: '06',
+    title: 'Live Lights, Twilight & Gate',
+    desc: 'Use the centered bottom bar to toggle Ceiling lights, Living lamp, Porch lights, Sun shading (Twilight ↔ Day), and swing the Front gate open or closed.',
+  },
+]
+
 function formatTime(sec: number) {
   if (!isFinite(sec) || sec < 0) return '0:00'
   const s = Math.floor(sec)
@@ -51,6 +84,7 @@ export default function ExpeditoHouseTour() {
   const [clipProgress, setClipProgress] = useState(0)
   const [clipTimeText, setClipTimeText] = useState('0:00')
   const [guideOpen, setGuideOpen] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
   const [infoOpen, setInfoOpen] = useState(true)
   const [openPinId, setOpenPinId] = useState<string | null>(null)
   const [visitedRooms, setVisitedRooms] = useState<number[]>([])
@@ -245,10 +279,10 @@ export default function ExpeditoHouseTour() {
         } else if (level === 'ground') {
           startCameraFlight([11.6, 10.2, 12.8], [-0.2, 1.0, 0.2], 40, 1.0)
         } else if (level === 'all') {
-          startCameraFlight([14.0, 10.6, 16.0], [-0.2, 2.2, 0.2], 40, 1.05)
+          startCameraFlight([16.8, 12.2, 19.4], [-0.2, 2.0, 0.6], 42, 1.05)
         } else {
           // cutaway ('Roof off')
-          startCameraFlight([12.0, 11.8, 13.8], [-0.2, 1.8, 0.2], 40, 1.0)
+          startCameraFlight([14.8, 12.6, 17.4], [-0.2, 1.6, 0.4], 42, 1.0)
         }
       }
     },
@@ -312,7 +346,7 @@ export default function ExpeditoHouseTour() {
           ctrl.maxPolarAngle = Math.PI * 0.82
         } else {
           ctrl.minDistance = 2.2
-          ctrl.maxDistance = 36
+          ctrl.maxDistance = 56
           ctrl.maxPolarAngle = Math.PI * 0.49
         }
       }
@@ -379,7 +413,7 @@ export default function ExpeditoHouseTour() {
     const fogDayColor = new THREE.Color('#1B2028')
     const fogTwilightColor = new THREE.Color('#14171E')
     scene.background = new THREE.Color('#16191E')
-    const sceneFog = new THREE.Fog('#16191E', 34, 78)
+    const sceneFog = new THREE.Fog('#16191E', 48, 128)
     scene.fog = sceneFog
 
     // Rich Warm Architectural Studio Backdrop Dome (#16191E to #242933 with subtle twilight horizon warmth)
@@ -393,7 +427,7 @@ export default function ExpeditoHouseTour() {
       uTwilight: { value: twilightRef.current },
     }
     const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(95, 32, 24),
+      new THREE.SphereGeometry(145, 32, 24),
       new THREE.ShaderMaterial({
         side: THREE.BackSide,
         depthWrite: false,
@@ -434,13 +468,13 @@ export default function ExpeditoHouseTour() {
     scene.add(skyDome)
 
     const camera = new THREE.PerspectiveCamera(
-      40,
+      42,
       container.clientWidth / Math.max(1, container.clientHeight),
       0.1,
-      180,
+      240,
     )
     // Start high above for the Google Earth / drone-drop entry push-in
-    camera.position.set(22, 24, 28)
+    camera.position.set(26, 26, 32)
     cameraRef.current = camera
 
     const renderer = new THREE.WebGLRenderer({
@@ -465,8 +499,8 @@ export default function ExpeditoHouseTour() {
     controls.panSpeed = 0.75
     controls.maxPolarAngle = Math.PI * 0.495
     controls.minDistance = 1.4
-    controls.maxDistance = 36
-    controls.target.set(-0.2, 1.8, 0.2)
+    controls.maxDistance = 56
+    controls.target.set(-0.2, 1.6, 0.4)
     controls.update()
     controlsRef.current = controls
 
@@ -503,11 +537,11 @@ export default function ExpeditoHouseTour() {
     sun.castShadow = true
     sun.shadow.mapSize.set(2048, 2048)
     sun.shadow.camera.near = 2
-    sun.shadow.camera.far = 65
-    sun.shadow.camera.left = -16
-    sun.shadow.camera.right = 16
-    sun.shadow.camera.top = 16
-    sun.shadow.camera.bottom = -16
+    sun.shadow.camera.far = 85
+    sun.shadow.camera.left = -26
+    sun.shadow.camera.right = 26
+    sun.shadow.camera.top = 26
+    sun.shadow.camera.bottom = -26
     sun.shadow.bias = -0.0005
     scene.add(sun)
 
@@ -665,6 +699,10 @@ export default function ExpeditoHouseTour() {
         return
       }
       if (e.key === 'Escape') {
+        if (helpOpen) {
+          setHelpOpen(false)
+          return
+        }
         if (earthMode !== 'hidden') {
           setEarthMode('hidden')
           return
@@ -725,13 +763,13 @@ export default function ExpeditoHouseTour() {
     const cam = cameraRef.current
     const ctrl = controlsRef.current
     if (cam && ctrl) {
-      cam.position.set(16.5, 18.5, 19.5)
-      ctrl.target.set(-0.2, 1.8, 0.2)
+      cam.position.set(22.0, 21.5, 25.5)
+      ctrl.target.set(-0.2, 1.6, 0.4)
       ctrl.update()
     }
     houseRef.current?.applyCutaway('all', true)
     setCutaway('all')
-    startCameraFlight([12.0, 11.8, 13.8], [-0.2, 1.8, 0.2], 40, 1.4)
+    startCameraFlight([14.8, 12.6, 17.4], [-0.2, 1.6, 0.4], 42, 1.4)
     window.setTimeout(() => {
       setCutaway('cutaway')
       houseRef.current?.applyCutaway('cutaway')
@@ -1126,6 +1164,16 @@ export default function ExpeditoHouseTour() {
               </div>
               <h1 className="t-d">{activeNode.heading}</h1>
               <p>{activeNode.text}</p>
+              <button
+                type="button"
+                className="tour-heading-guide-link t-l"
+                onClick={() => {
+                  setInfoOpen(false)
+                  setHelpOpen(true)
+                }}
+              >
+                How to use this tour →
+              </button>
             </header>
           )}
         </div>
@@ -1198,16 +1246,33 @@ export default function ExpeditoHouseTour() {
           </div>
         )}
 
-        {/* Top-Right Controls: Tour Guide + Live Architectural "N" Compass cleanly below */}
+        {/* Top-Right Controls: How to Use + Tour Guide + Live Architectural "N" Compass cleanly below */}
         <div className="tour-top-right">
-          <button
-            type="button"
-            className="tour-guide-btn t-l"
-            aria-expanded={guideOpen}
-            onClick={() => setGuideOpen((v) => !v)}
-          >
-            Tour guide <span className="tour-guide-badge">{savedSpots.length}</span>
-          </button>
+          <div className="tour-top-right-row">
+            <button
+              type="button"
+              className="tour-help-pill t-l"
+              aria-expanded={helpOpen}
+              onClick={() => {
+                setGuideOpen(false)
+                setHelpOpen((v) => !v)
+              }}
+            >
+              <span className="tour-help-q" aria-hidden="true">?</span>
+              <span>How to use</span>
+            </button>
+            <button
+              type="button"
+              className="tour-guide-btn t-l"
+              aria-expanded={guideOpen}
+              onClick={() => {
+                setHelpOpen(false)
+                setGuideOpen((v) => !v)
+              }}
+            >
+              Tour guide <span className="tour-guide-badge">{savedSpots.length}</span>
+            </button>
+          </div>
 
           {!showRealMedia && (
             <button
@@ -1583,12 +1648,81 @@ export default function ExpeditoHouseTour() {
           <button
             type="button"
             className="tour-guide-folder t-l"
+            onClick={() => {
+              setGuideOpen(false)
+              setHelpOpen(true)
+            }}
+          >
+            ? How to use this application
+          </button>
+          <button
+            type="button"
+            className="tour-guide-folder t-l"
             onClick={() => folderInputRef.current?.click()}
           >
             Load custom ./andrew/ folder
           </button>
           <p className="text-[11px] opacity-65 mt-2.5 leading-snug">{statusMsg}</p>
         </aside>
+      )}
+
+      {/* Interactive Viewer "How to Use" Guide Modal */}
+      {helpOpen && (
+        <div
+          className="tour-help-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="How to use Expedito House 3D Tour"
+          onClick={() => setHelpOpen(false)}
+        >
+          <div className="tour-help-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="tour-help-header">
+              <div>
+                <div className="tour-heading-level t-l">Viewer Quick-Start Guide</div>
+                <h2 className="t-d tour-help-title">How to Explore Expedito House</h2>
+              </div>
+              <button
+                type="button"
+                className="tour-guide-close"
+                aria-label="Close how to use guide"
+                onClick={() => setHelpOpen(false)}
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="tour-help-grid">
+              {VIEWER_GUIDE_STEPS.map((step) => (
+                <div key={step.num} className="tour-help-step">
+                  <span className="tour-help-num t-l">{step.num}</span>
+                  <div>
+                    <h3 className="tour-help-step-title t-l">{step.title}</h3>
+                    <p className="tour-help-step-desc">{step.desc}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="tour-help-shortcuts">
+              <span className="tour-help-sc-label t-l">Shortcuts</span>
+              <div className="tour-help-sc-list">
+                <span><kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd> Next/Prev room</span>
+                <span><kbd>A</kbd>/<kbd>D</kbd> or <kbd>←</kbd>/<kbd>→</kbd> Flip real photos</span>
+                <span><kbd>Esc</kbd> Back to 3D View</span>
+              </div>
+            </div>
+
+            <div className="tour-help-footer">
+              <button
+                type="button"
+                className="tour-guide-cta t-l"
+                onClick={() => setHelpOpen(false)}
+              >
+                Got it — Start Exploring
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Cinematic Google Maps / Google Earth Zoom-In & Zoom-Out Overlay */}

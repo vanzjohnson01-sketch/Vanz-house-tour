@@ -178,18 +178,78 @@ export function buildExpeditoHouse(): BuiltHouse {
   const bushes: THREE.Mesh[] = []
 
   // =========================================================================
-  // 1. SITE, SLOPING LOT, STREET, DRIVEWAY, PERIMETER FENCE & TREES
+  // 1. WIDE LANDSCAPED ESTATE, SLOPING HILLSIDE, STREET, DRIVEWAY, FENCE & TREES
   // =========================================================================
-  // Main ground plinth + sloping back hillside (Catalunan Grande slope)
-  addBox(site, 16.5, 0.3, 15.0, 0, -0.18, 0.5, M.grass, false, true)
-  // Rear lower hillside base so the lower walk-in closet sits naturally into the slope
-  addBox(site, 16.5, 2.75, 7.6, 0, -1.55, 4.2, M.concrete, false, true)
-  addBox(site, 16.5, 0.35, 16.0, 0, -2.85, -0.5, M.grass, false, true)
-  // Street & grooved driveway ramp
-  addBox(site, 16.5, 0.18, 3.2, 0, -0.12, 6.4, M.concrete, false, true)
-  addBox(site, 4.4, 0.2, 2.6, 3.8, -0.09, 6.1, M.driveway, false, true)
+  // Wide dark architectural asphalt material for the neighborhood street
+  const asphaltMat = new THREE.MeshStandardMaterial({
+    color: 0x262a32,
+    roughness: 0.9,
+    metalness: 0.04,
+  })
+  const laneMarkMat = new THREE.MeshStandardMaterial({
+    color: 0xd9d2c3,
+    roughness: 0.75,
+    metalness: 0.0,
+  })
+  const gardenWalkMat = new THREE.MeshStandardMaterial({
+    color: 0xb9b3a7,
+    roughness: 0.88,
+    metalness: 0.02,
+  })
+
+  // Wide lower hillside terrain base (46m x 40m so the entire 3D estate sits on expansive land)
+  addBox(site, 46.0, 0.4, 40.0, 0, -2.88, -1.0, M.grass, false, true)
+  // Subtle terraced outer ground plinth skirt for crisp architectural maquette edge
+  addBox(site, 46.4, 0.55, 40.4, 0, -3.32, -1.0, M.roofDark, false, true)
+
+  // Upper estate ground slab (44m wide across front & side yards, keeping rear slope open)
+  addBox(site, 44.0, 0.3, 15.2, 0, -0.18, 2.1, M.grass, false, true)
+  // Front & flanking retaining hillside foundation (leaves lower walk-in closet hollow at X=-4.75..-1.05, Z=-5.25..-1.15!)
+  addBox(site, 44.0, 2.75, 10.6, 0, -1.55, 4.4, M.concrete, false, true)
+  addBox(site, 16.5, 2.75, 4.7, -13.75, -1.55, -3.2, M.concrete, false, true)
+  addBox(site, 15.6, 2.75, 4.7, 14.2, -1.55, -3.2, M.concrete, false, true)
+
+  // Sloped rear garden lawn ramps descending smoothly from upper side yards to the rear hillside
+  const leftSlope = addBox(site, 15.5, 0.32, 7.2, -14.2, -1.52, -8.5, M.grass, false, true)
+  leftSlope.rotation.x = 0.37
+  const rightSlope = addBox(site, 15.0, 0.32, 7.2, 14.4, -1.52, -8.5, M.grass, false, true)
+  rightSlope.rotation.x = 0.37
+  // Subtle side yard stepping-stone garden walkways
+  for (let i = 0; i < 6; i++) {
+    addBox(site, 1.1, 0.05, 0.62, -8.2, 0.0, 3.6 - i * 1.45, gardenWalkMat, false, true)
+    addBox(site, 1.1, 0.05, 0.62, 8.2, 0.0, 3.6 - i * 1.45, gardenWalkMat, false, true)
+  }
+
+  // Wide Streetfront Sidewalk, Asphalt Road, Curb & Opposite Grass Verge (44m wide)
+  addBox(site, 44.0, 0.22, 1.85, 0, -0.09, 5.75, M.concrete, false, true)      // pedestrian sidewalk
+  addBox(site, 44.0, 0.16, 5.6, 0, -0.14, 9.45, asphaltMat, false, true)       // full-width street
+  addBox(site, 44.0, 0.24, 0.22, 0, -0.08, 6.68, gardenWalkMat, false, true)   // street curb
+  addBox(site, 44.0, 0.24, 0.22, 0, -0.08, 12.22, gardenWalkMat, false, true)  // opposite curb
+  addBox(site, 44.0, 0.22, 3.8, 0, -0.1, 14.2, M.grass, false, true)           // opposite tree verge
+  // Dashed road centerline markings
+  for (let x = -18; x <= 18; x += 4.5) {
+    addBox(site, 2.2, 0.02, 0.14, x, -0.05, 9.45, laneMarkMat, false, false)
+  }
+  // Grooved concrete driveway ramp connecting street smoothly to double driveway gate
+  addBox(site, 4.5, 0.22, 2.3, 3.8, -0.07, 5.95, M.driveway, false, true)
   // Street curb & drainage grate
-  addBox(site, 4.3, 0.05, 0.25, 3.8, 0.02, 4.95, M.darkSteel, false, true)
+  addBox(site, 4.3, 0.05, 0.25, 3.8, 0.04, 4.95, M.darkSteel, false, true)
+
+  // Warm Architectural Landscape Bollard Lights flanking the wide streetfront & garden edge
+  const bollardCoords: [number, number][] = [
+    [-11.8, 5.1],
+    [-7.6, 5.1],
+    [1.1, 5.1],
+    [6.6, 5.1],
+    [11.6, 5.1],
+    [-11.8, -4.6],
+    [11.6, -4.6],
+  ]
+  for (const [bx, bz] of bollardCoords) {
+    addCyl(site, 0.09, 0.11, 0.62, bx, 0.31, bz, M.darkSteel, 10)
+    const cap = addCyl(site, 0.085, 0.085, 0.14, bx, 0.64, bz, porchGlowMat, 10)
+    cap.castShadow = false
+  }
 
   // Streetfront Concrete Perimeter Fence (Z = +4.8)
   // Left concrete base wall & pillars
@@ -255,14 +315,44 @@ export function buildExpeditoHouse(): BuiltHouse {
   // Utility pole on front-right street corner (matches exterior-main.jpg!)
   addCyl(site, 0.13, 0.18, 8.2, 6.6, 4.0, 5.1, M.concrete, 10)
 
-  // Lush Davao tropical trees surrounding the house (clear of perimeter walls!)
-  trees.push(addTree(site, -9.2, -0.2, 1.5, 1.3, M))
-  trees.push(addTree(site, -9.0, -0.6, -3.8, 1.4, M))
-  trees.push(addTree(site, -5.6, -2.5, -8.8, 1.55, M))
-  trees.push(addTree(site, -1.2, -2.6, -9.1, 1.6, M))
-  trees.push(addTree(site, 3.6, -2.6, -8.8, 1.45, M))
-  trees.push(addTree(site, 9.2, -1.2, -3.4, 1.4, M))
-  trees.push(addTree(site, 9.3, -0.2, 1.4, 1.25, M))
+  // Lush Davao tropical trees framing the widened landscaped estate (clear of front sightlines!)
+  trees.push(addTree(site, -10.2, -0.15, 2.2, 1.35, M))
+  trees.push(addTree(site, -15.4, -0.15, 3.4, 1.5, M))
+  trees.push(addTree(site, -10.0, -0.15, -3.6, 1.4, M))
+  trees.push(addTree(site, -16.8, -0.15, -2.2, 1.6, M))
+  trees.push(addTree(site, -12.5, -2.65, -12.2, 1.7, M))
+  trees.push(addTree(site, -5.8, -2.65, -10.5, 1.55, M))
+  trees.push(addTree(site, -0.6, -2.65, -11.4, 1.65, M))
+  trees.push(addTree(site, 4.8, -2.65, -10.4, 1.5, M))
+  trees.push(addTree(site, 11.4, -2.65, -12.0, 1.65, M))
+  trees.push(addTree(site, 10.2, -0.15, -3.4, 1.4, M))
+  trees.push(addTree(site, 15.8, -0.15, -1.8, 1.55, M))
+  trees.push(addTree(site, 10.4, -0.15, 2.0, 1.25, M))
+  trees.push(addTree(site, 16.2, -0.15, 3.6, 1.45, M))
+  // Low flanking garden hedges along the expanded front estate boundary
+  for (let i = 0; i < 8; i++) {
+    const lx = -14.2 + i * 0.92
+    const rx = 7.4 + i * 0.92
+    const lb = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(0.32 + (i % 2) * 0.06, 0),
+      i % 2 === 0 ? M.foliage : M.foliageDark,
+    )
+    lb.position.set(lx, 0.25, 4.8)
+    lb.scale.set(1.3, 0.9, 0.9)
+    lb.castShadow = true
+    site.add(lb)
+    bushes.push(lb)
+
+    const rb = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(0.32 + ((i + 1) % 2) * 0.06, 0),
+      i % 2 === 1 ? M.foliage : M.foliageDark,
+    )
+    rb.position.set(rx, 0.25, 4.8)
+    rb.scale.set(1.3, 0.9, 0.9)
+    rb.castShadow = true
+    site.add(rb)
+    bushes.push(rb)
+  }
 
   // =========================================================================
   // 2. LOWER LEVEL / BASEMENT WALK-IN CLOSET (Under Master Suite: Y = -2.65..0)
