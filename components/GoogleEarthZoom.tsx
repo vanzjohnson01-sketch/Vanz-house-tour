@@ -70,6 +70,7 @@ export default function GoogleEarthZoom({
   const rafRef = useRef<number>(0)
 
   const [mapReady, setMapReady] = useState(false)
+  const [mapFailed, setMapFailed] = useState(false)
   const [liveZoom, setLiveZoom] = useState(4.8)
   const [liveCenter, setLiveCenter] = useState<[number, number]>(HOUSE_COORDS)
   const [fadingOut, setFadingOut] = useState(false)
@@ -188,78 +189,84 @@ export default function GoogleEarthZoom({
     const container = mapContainerRef.current
     if (!container || mapRef.current) return
 
-    // Point MapLibre GL worker cleanly to static public asset (avoids Turbopack worker MIME mismatch)
-    maplibregl.setWorkerUrl(new URL('/maplibre-gl-worker.mjs', window.location.origin).href)
+    let map: maplibregl.Map | null = null
+    try {
+      // Point MapLibre GL worker cleanly to static public asset (avoids Turbopack worker MIME mismatch)
+      maplibregl.setWorkerUrl(new URL('/maplibre-gl-worker.mjs', window.location.origin).href)
 
-    const map = new maplibregl.Map({
-      container,
-      center: [123.6, 9.1],
-      zoom: 4.8,
-      pitch: 0,
-      bearing: 8,
-      maxZoom: 20.5,
-      minZoom: 3,
-      fadeDuration: 140,
-      attributionControl: false,
-      style: {
-        version: 8,
-        sources: {
-          'google-hybrid': {
-            type: 'raster',
-            tiles: [
-              'https://mt0.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
-              'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
-              'https://mt2.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
-              'https://mt3.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
-            ],
-            tileSize: 256,
-            maxzoom: 20,
+      map = new maplibregl.Map({
+        container,
+        center: [123.6, 9.1],
+        zoom: 4.8,
+        pitch: 0,
+        bearing: 8,
+        maxZoom: 20.5,
+        minZoom: 3,
+        fadeDuration: 140,
+        attributionControl: false,
+        style: {
+          version: 8,
+          sources: {
+            'google-hybrid': {
+              type: 'raster',
+              tiles: [
+                'https://mt0.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
+                'https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
+                'https://mt2.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
+                'https://mt3.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',
+              ],
+              tileSize: 256,
+              maxzoom: 20,
+            },
+            'google-satellite': {
+              type: 'raster',
+              tiles: [
+                'https://mt0.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
+                'https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
+                'https://mt2.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
+                'https://mt3.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
+              ],
+              tileSize: 256,
+              maxzoom: 20,
+            },
+            'google-roadmap': {
+              type: 'raster',
+              tiles: [
+                'https://mt0.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
+                'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
+                'https://mt2.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
+                'https://mt3.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
+              ],
+              tileSize: 256,
+              maxzoom: 20,
+            },
           },
-          'google-satellite': {
-            type: 'raster',
-            tiles: [
-              'https://mt0.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
-              'https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
-              'https://mt2.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
-              'https://mt3.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
-            ],
-            tileSize: 256,
-            maxzoom: 20,
-          },
-          'google-roadmap': {
-            type: 'raster',
-            tiles: [
-              'https://mt0.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
-              'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
-              'https://mt2.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
-              'https://mt3.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
-            ],
-            tileSize: 256,
-            maxzoom: 20,
-          },
+          layers: [
+            {
+              id: 'layer-hybrid',
+              type: 'raster',
+              source: 'google-hybrid',
+              layout: { visibility: 'visible' },
+            },
+            {
+              id: 'layer-satellite',
+              type: 'raster',
+              source: 'google-satellite',
+              layout: { visibility: 'none' },
+            },
+            {
+              id: 'layer-roadmap',
+              type: 'raster',
+              source: 'google-roadmap',
+              layout: { visibility: 'none' },
+            },
+          ],
         },
-        layers: [
-          {
-            id: 'layer-hybrid',
-            type: 'raster',
-            source: 'google-hybrid',
-            layout: { visibility: 'visible' },
-          },
-          {
-            id: 'layer-satellite',
-            type: 'raster',
-            source: 'google-satellite',
-            layout: { visibility: 'none' },
-          },
-          {
-            id: 'layer-roadmap',
-            type: 'raster',
-            source: 'google-roadmap',
-            layout: { visibility: 'none' },
-          },
-        ],
-      },
-    })
+      })
+    } catch {
+      setMapFailed(true)
+      return
+    }
 
     // Custom glowing electric-blue pin marker on Expedito House's exact rooftop
     const markerEl = document.createElement('div')
@@ -291,14 +298,14 @@ export default function GoogleEarthZoom({
     map.on('touchstart', stopOnUserInput)
 
     map.on('move', () => {
-      if (!rafRef.current) {
+      if (!rafRef.current && map) {
         setLiveZoom(map.getZoom())
         const c = map.getCenter()
         setLiveCenter([c.lng, c.lat])
       }
     })
 
-    const onResize = () => map.resize()
+    const onResize = () => map?.resize()
     window.addEventListener('resize', onResize)
 
     mapRef.current = map
@@ -306,7 +313,7 @@ export default function GoogleEarthZoom({
     return () => {
       window.removeEventListener('resize', onResize)
       clearAnimations()
-      map.remove()
+      map?.remove()
       mapRef.current = null
     }
   }, [clearAnimations])
@@ -324,12 +331,20 @@ export default function GoogleEarthZoom({
 
   // Orchestrate continuous 60fps Zoom-In and Zoom-Out sequences
   useEffect(() => {
-    const map = mapRef.current
-    if (!map || mode === 'hidden') return
-
     clearAnimations()
     setFadingOut(false)
     setCloudFlash(false)
+
+    if (mode === 'hidden') return
+
+    const map = mapRef.current
+    if (!map) {
+      if (mode === 'zoom-in' && mapFailed) {
+        const t = window.setTimeout(() => onZoomInComplete(), 240)
+        timersRef.current.push(t)
+      }
+      return
+    }
 
     // Ensure full-viewport dimensions before flight starts
     map.resize()
@@ -420,7 +435,7 @@ export default function GoogleEarthZoom({
 
       timersRef.current.push(tStart)
     }
-  }, [mode, replayNonce, clearAnimations, animateCamera, onZoomInComplete, onModeChange])
+  }, [mode, replayNonce, mapFailed, clearAnimations, animateCamera, onZoomInComplete, onModeChange])
 
   const flyToPreset = (zoom: number, pitch: number, bearing: number, duration = 2000) => {
     const map = mapRef.current
@@ -587,7 +602,11 @@ export default function GoogleEarthZoom({
               <button
                 type="button"
                 className="earth-ctrl-btn dark t-l"
-                onClick={onEnterHouse}
+                onClick={() => {
+                  clearAnimations()
+                  setFadingOut(false)
+                  onEnterHouse()
+                }}
               >
                 Back to 3D House
               </button>

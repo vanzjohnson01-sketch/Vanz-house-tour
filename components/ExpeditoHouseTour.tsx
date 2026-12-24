@@ -3,6 +3,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import {
+  Eye,
+  EyeOff,
+  Pause,
+  Play,
+  X,
+} from 'lucide-react'
 import { buildExpeditoHouse, BuiltHouse } from '@/lib/house3d/buildHouse'
 import {
   FloorLevel,
@@ -52,12 +59,12 @@ const VIEWER_GUIDE_STEPS = [
   {
     num: '05',
     title: 'Real Photos & HD Videos',
-    desc: 'In Walk mode, toggle between 3D Interior and Real Photos in the right dock. Use the ‹ / › arrows or bottom dots to browse angles and play walkthrough clips.',
+    desc: 'In Walk mode, tap Controls ▲ above the room bar to switch between 3D Interior and Real Photos, pick camera angles, or play walkthrough videos. The panel auto-minimizes to keep the view clear.',
   },
   {
     num: '06',
-    title: 'Live Lights, Twilight & Gate',
-    desc: 'Use the centered bottom bar to toggle Ceiling lights, Living lamp, Porch lights, Sun shading (Twilight ↔ Day), and swing the Front gate open or closed.',
+    title: 'Live Lights, Twilight & Pure View',
+    desc: 'Toggle Ceiling lights, Living lamp, Porch lights, Sun shading (Twilight ↔ Day), and the Front gate inside Controls. Tap the Eye icon next to ? (or empty background) to hide all UI.',
   },
 ]
 
@@ -86,6 +93,12 @@ export default function ExpeditoHouseTour() {
   const [guideOpen, setGuideOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [infoOpen, setInfoOpen] = useState(true)
+  const [walkDrawerOpen, setWalkDrawerOpen] = useState(false)
+  const [uiHidden, setUiHidden] = useState(false)
+  const [chipsFade, setChipsFade] = useState<{ left: boolean; right: boolean }>({
+    left: false,
+    right: false,
+  })
   const [openPinId, setOpenPinId] = useState<string | null>(null)
   const [visitedRooms, setVisitedRooms] = useState<number[]>([])
   const [savedSpots, setSavedSpots] = useState<string[]>([])
@@ -113,11 +126,19 @@ export default function ExpeditoHouseTour() {
   const [slideNonce, setSlideNonce] = useState(0)
   const [prevSlide, setPrevSlide] = useState<{ kind: 'img' | 'video'; src: string } | null>(null)
   const prevSlideTimerRef = useRef<number | null>(null)
+  const earthZoomOutTimerRef = useRef<number | null>(null)
+  const cutawayTimerRef = useRef<number | null>(null)
   const currentMediaSrcRef = useRef<{ kind: 'img' | 'video'; src: string } | null>(null)
 
   const mountRef = useRef<HTMLDivElement | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const folderInputRef = useRef<HTMLInputElement | null>(null)
+  const chipsScrollRef = useRef<HTMLDivElement | null>(null)
+  const bgTapRef = useRef<{ x: number; y: number; moved: boolean }>({
+    x: 0,
+    y: 0,
+    moved: false,
+  })
 
   const houseRef = useRef<BuiltHouse | null>(null)
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null)
@@ -198,11 +219,23 @@ export default function ExpeditoHouseTour() {
     currentMediaSrcRef.current = activeMediaDescriptor
   }, [activeMediaDescriptor])
 
+  const clearPendingViewTimers = useCallback(() => {
+    if (earthZoomOutTimerRef.current) {
+      window.clearTimeout(earthZoomOutTimerRef.current)
+      earthZoomOutTimerRef.current = null
+    }
+    if (cutawayTimerRef.current) {
+      window.clearTimeout(cutawayTimerRef.current)
+      cutawayTimerRef.current = null
+    }
+  }, [])
+
   useEffect(() => {
     return () => {
       if (prevSlideTimerRef.current) window.clearTimeout(prevSlideTimerRef.current)
+      clearPendingViewTimers()
     }
-  }, [])
+  }, [clearPendingViewTimers])
 
   const startCameraFlight = useCallback(
     (
@@ -256,7 +289,10 @@ export default function ExpeditoHouseTour() {
 
   const applyFloorCutaway = useCallback(
     (level: FloorLevel, adjustCamera = false) => {
+      clearPendingViewTimers()
       setInfoOpen(false)
+      setWalkDrawerOpen(false)
+      setGuideOpen(false)
       setCutaway(level)
       houseRef.current?.applyCutaway(level)
       if (!adjustCamera) return
@@ -286,7 +322,7 @@ export default function ExpeditoHouseTour() {
         }
       }
     },
-    [startCameraFlight],
+    [startCameraFlight, clearPendingViewTimers],
   )
 
   const goToNode = useCallback(
@@ -297,7 +333,12 @@ export default function ExpeditoHouseTour() {
       const target = nodes.find((n) => n.id === targetId)
       if (!target) return
 
+      clearPendingViewTimers()
+      setEarthMode('hidden')
       setInfoOpen(false)
+      setWalkDrawerOpen(false)
+      setGuideOpen(false)
+      setHelpOpen(false)
       setOpenPinId(null)
       setActiveClipIdx(null)
       setClipPlaying(false)
@@ -358,11 +399,12 @@ export default function ExpeditoHouseTour() {
         opts?.duration ?? (targetId < 2 ? 1.0 : 1.15),
       )
     },
-    [nodes, startCameraFlight, triggerSlideTransition],
+    [nodes, startCameraFlight, triggerSlideTransition, clearPendingViewTimers],
   )
 
   const stepGallerySlide = useCallback(
     (delta: number) => {
+      setWalkDrawerOpen(false)
       const dir: SlideDirection = delta >= 0 ? 'next' : 'prev'
       if (activeClipIdx !== null && activeNode.clips.length > 0) {
         const nextIdx = (activeClipIdx + delta + activeNode.clips.length) % activeNode.clips.length
@@ -385,13 +427,35 @@ export default function ExpeditoHouseTour() {
         setAngleByNode((prev) => ({ ...prev, [activeNodeId]: nextIdx }))
         setWalkMode('media')
         setMediaPan({ x: 0, y: 0 })
+        const nextAng = activeNode.angles[nextIdx]
+        const matchingPin = TOUR_PINS.find(
+          (p) => p.node === activeNodeId && p.angle && p.angle === nextAng?.id,
+        )
+        startCameraFlight(
+          activeNode.camera3d.pos,
+          matchingPin ? matchingPin.worldPos : activeNode.camera3d.target,
+          activeNode.camera3d.fov || 56,
+          0.85,
+        )
       }
     },
-    [activeClipIdx, activeNode, activeAngleIdx, activeNodeId, triggerSlideTransition],
+    [activeClipIdx, activeNode, activeAngleIdx, activeNodeId, triggerSlideTransition, startCameraFlight],
   )
 
   const selectAngle = useCallback(
     (idx: number) => {
+      setWalkDrawerOpen(false)
+      setOpenPinId(null)
+      const ang = activeNode.angles[idx]
+      const matchingPin = TOUR_PINS.find(
+        (p) => p.node === activeNodeId && p.angle && p.angle === ang?.id,
+      )
+      startCameraFlight(
+        activeNode.camera3d.pos,
+        matchingPin ? matchingPin.worldPos : activeNode.camera3d.target,
+        activeNode.camera3d.fov || 56,
+        0.85,
+      )
       if (idx === activeAngleIdx && activeClipIdx === null && walkMode === 'media') return
       const dir: SlideDirection = idx > activeAngleIdx ? 'next' : idx < activeAngleIdx ? 'prev' : 'fade'
       triggerSlideTransition(dir)
@@ -401,7 +465,7 @@ export default function ExpeditoHouseTour() {
       setWalkMode('media')
       setMediaPan({ x: 0, y: 0 })
     },
-    [activeAngleIdx, activeClipIdx, activeNodeId, walkMode, triggerSlideTransition],
+    [activeAngleIdx, activeClipIdx, activeNode, activeNodeId, walkMode, triggerSlideTransition, startCameraFlight],
   )
 
   // Initialize Three.js WebGL 3D Architectural Engine (Warm Architectural Studio)
@@ -508,15 +572,17 @@ export default function ExpeditoHouseTour() {
       flightRef.current = null
       setDraggingCanvas(true)
       setInfoOpen(false)
+      setWalkDrawerOpen(false)
       setInteractCount((c) => c + 1)
     })
     controls.addEventListener('end', () => {
       setDraggingCanvas(false)
     })
 
-    // Also collapse intro card immediately if user scrolls to zoom
+    // Also collapse intro card & walk drawer immediately if user scrolls to zoom
     const onCanvasWheel = () => {
       setInfoOpen(false)
+      setWalkDrawerOpen(false)
     }
     renderer.domElement.addEventListener('wheel', onCanvasWheel, { passive: true })
 
@@ -565,6 +631,8 @@ export default function ExpeditoHouseTour() {
     let rafId = 0
     let lastT = performance.now()
     let pinClock = 0
+    let lastHeadingDeg = Number.NaN
+    let lastProjectedPins: Record<string, { x: number; y: number; visible: boolean }> = {}
     const projVec = new THREE.Vector3()
     const lookDir = new THREE.Vector3()
 
@@ -634,7 +702,7 @@ export default function ExpeditoHouseTour() {
 
       renderer.render(scene, camera)
 
-      // Project 3D pins to screen coordinates at ~30Hz for crisp floating pins
+      // Project 3D pins to screen coordinates at ~30Hz only when camera/pins actually move
       pinClock += dt
       if (pinClock >= 0.032) {
         pinClock = 0
@@ -643,26 +711,40 @@ export default function ExpeditoHouseTour() {
 
         camera.getWorldDirection(lookDir)
         const deg = (Math.atan2(lookDir.x, -lookDir.z) * 180) / Math.PI
-        setLookHeadingDeg(deg)
+        if (Number.isNaN(lastHeadingDeg) || Math.abs(deg - lastHeadingDeg) > 0.35) {
+          lastHeadingDeg = deg
+          setLookHeadingDeg(deg)
+        }
 
         if (!isMedia) {
           const W = container.clientWidth
           const H = container.clientHeight
           const nextPins: Record<string, { x: number; y: number; visible: boolean }> = {}
+          let changed = false
+          let nextCount = 0
           for (const pin of TOUR_PINS) {
             if (pin.node !== nodeId) continue
+            nextCount++
             projVec.set(pin.worldPos[0], pin.worldPos[1], pin.worldPos[2])
             projVec.project(camera)
             const inFront = projVec.z >= -1 && projVec.z <= 1
             const sx = (projVec.x * 0.5 + 0.5) * W
             const sy = (-projVec.y * 0.5 + 0.5) * H
-            nextPins[pin.id] = {
-              x: sx,
-              y: sy,
-              visible: inFront && sx > 24 && sx < W - 24 && sy > 60 && sy < H - 84,
+            const visible = inFront && sx > 24 && sx < W - 24 && sy > 60 && sy < H - 84
+            nextPins[pin.id] = { x: sx, y: sy, visible }
+            const prev = lastProjectedPins[pin.id]
+            if (
+              !prev ||
+              prev.visible !== visible ||
+              (visible && (Math.abs(prev.x - sx) > 0.6 || Math.abs(prev.y - sy) > 0.6))
+            ) {
+              changed = true
             }
           }
-          setProjectedPins(nextPins)
+          if (changed || nextCount !== Object.keys(lastProjectedPins).length) {
+            lastProjectedPins = nextPins
+            setProjectedPins(nextPins)
+          }
         }
       }
     }
@@ -689,65 +771,77 @@ export default function ExpeditoHouseTour() {
   }, [])
 
   // Keyboard navigation: WASD / Arrows to walk rooms or flip photo slides, Escape to close
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (!entryDone) {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          handleAndrewTrigger()
-        }
+  const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {})
+  keyHandlerRef.current = (e: KeyboardEvent) => {
+    if (!entryDone) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        handleAndrewTrigger()
+      }
+      return
+    }
+    if (e.key === 'Escape') {
+      if (uiHidden) {
+        setUiHidden(false)
         return
       }
-      if (e.key === 'Escape') {
-        if (helpOpen) {
-          setHelpOpen(false)
-          return
-        }
-        if (earthMode !== 'hidden') {
-          setEarthMode('hidden')
-          return
-        }
-        if (guideOpen) {
-          setGuideOpen(false)
-          return
-        }
-        if (openPinId) {
-          setOpenPinId(null)
-          return
-        }
-        if (activeClipIdx !== null) {
-          triggerSlideTransition('fade')
-          setActiveClipIdx(null)
-          setClipPlaying(false)
-          return
-        }
-        goToNode(1)
+      if (helpOpen) {
+        setHelpOpen(false)
         return
       }
-      const k = e.key.toLowerCase()
-      if (k === 'w' || e.key === 'ArrowUp') {
-        setInteractCount((c) => c + 1)
-        const nextId = activeNodeId < 2 ? 2 : Math.min(9, activeNodeId + 1)
-        goToNode(nextId, { dir: 'next' })
-      } else if (k === 's' || e.key === 'ArrowDown') {
-        setInteractCount((c) => c + 1)
-        const prevId = activeNodeId <= 2 ? 1 : activeNodeId - 1
-        goToNode(prevId, { dir: 'prev' })
-      } else if (k === 'a' || e.key === 'ArrowLeft') {
-        setInteractCount((c) => c + 1)
-        if (showRealMedia) {
-          stepGallerySlide(-1)
-        }
-      } else if (k === 'd' || e.key === 'ArrowRight') {
-        setInteractCount((c) => c + 1)
-        if (showRealMedia) {
-          stepGallerySlide(1)
-        }
+      if (earthMode !== 'hidden') {
+        clearPendingViewTimers()
+        setEarthMode('hidden')
+        return
+      }
+      if (walkDrawerOpen) {
+        setWalkDrawerOpen(false)
+        return
+      }
+      if (guideOpen) {
+        setGuideOpen(false)
+        return
+      }
+      if (openPinId) {
+        setOpenPinId(null)
+        return
+      }
+      if (activeClipIdx !== null) {
+        triggerSlideTransition('fade')
+        setActiveClipIdx(null)
+        setClipPlaying(false)
+        return
+      }
+      goToNode(1)
+      return
+    }
+    const k = e.key.toLowerCase()
+    if (k === 'w' || e.key === 'ArrowUp') {
+      setInteractCount((c) => c + 1)
+      const nextId = activeNodeId < 2 ? 2 : Math.min(9, activeNodeId + 1)
+      goToNode(nextId, { dir: 'next' })
+    } else if (k === 's' || e.key === 'ArrowDown') {
+      setInteractCount((c) => c + 1)
+      const prevId = activeNodeId <= 2 ? 1 : activeNodeId - 1
+      goToNode(prevId, { dir: 'prev' })
+    } else if (k === 'a' || e.key === 'ArrowLeft') {
+      setInteractCount((c) => c + 1)
+      if (showRealMedia) {
+        stepGallerySlide(-1)
+      }
+    } else if (k === 'd' || e.key === 'ArrowRight') {
+      setInteractCount((c) => c + 1)
+      if (showRealMedia) {
+        stepGallerySlide(1)
       }
     }
+  }
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => keyHandlerRef.current(e)
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  })
+  }, [])
 
   const handleAndrewTrigger = () => {
     if (entryDone || entryDiving) return
@@ -759,6 +853,7 @@ export default function ExpeditoHouseTour() {
   }
 
   const handleEarthZoomInComplete = useCallback(() => {
+    clearPendingViewTimers()
     setEarthMode('hidden')
     const cam = cameraRef.current
     const ctrl = controlsRef.current
@@ -770,16 +865,23 @@ export default function ExpeditoHouseTour() {
     houseRef.current?.applyCutaway('all', true)
     setCutaway('all')
     startCameraFlight([14.8, 12.6, 17.4], [-0.2, 1.6, 0.4], 42, 1.4)
-    window.setTimeout(() => {
-      setCutaway('cutaway')
-      houseRef.current?.applyCutaway('cutaway')
+    cutawayTimerRef.current = window.setTimeout(() => {
+      cutawayTimerRef.current = null
+      if (activeNodeRef.current === 1) {
+        setCutaway('cutaway')
+        houseRef.current?.applyCutaway('cutaway')
+      }
     }, 620)
-  }, [startCameraFlight])
+  }, [startCameraFlight, clearPendingViewTimers])
 
   const handleTriggerEarthZoomOut = useCallback(() => {
+    clearPendingViewTimers()
     setInfoOpen(false)
+    setWalkDrawerOpen(false)
+    setUiHidden(false)
     setOpenPinId(null)
     setGuideOpen(false)
+    setHelpOpen(false)
     setActiveClipIdx(null)
     setClipPlaying(false)
     setWalkMode('3d')
@@ -787,10 +889,11 @@ export default function ExpeditoHouseTour() {
     houseRef.current?.applyCutaway('all')
     setCutaway('all')
     startCameraFlight([16.5, 19.0, 20.0], [-0.2, 1.8, 0.2], 42, 0.78)
-    window.setTimeout(() => {
+    earthZoomOutTimerRef.current = window.setTimeout(() => {
+      earthZoomOutTimerRef.current = null
       setEarthMode('zoom-out')
     }, 560)
-  }, [startCameraFlight])
+  }, [startCameraFlight, clearPendingViewTimers])
 
   const toggleSwitch = (id: SwitchId) => {
     setSwitches((prev) => ({ ...prev, [id]: !prev[id] }))
@@ -804,6 +907,7 @@ export default function ExpeditoHouseTour() {
 
   const playClip = (clipIdx: number) => {
     if (!activeNode.clips[clipIdx]) return
+    setWalkDrawerOpen(false)
     const dir: SlideDirection =
       activeClipIdx === null ? 'fade' : clipIdx > activeClipIdx ? 'next' : 'prev'
     triggerSlideTransition(dir)
@@ -821,6 +925,7 @@ export default function ExpeditoHouseTour() {
   }
 
   const toggleClipPlay = () => {
+    setWalkDrawerOpen(false)
     if (activeClipIdx === null) {
       playClip(0)
       return
@@ -833,6 +938,19 @@ export default function ExpeditoHouseTour() {
     } else {
       v.play().catch(() => {})
       setClipPlaying(true)
+    }
+  }
+
+  const handleBackgroundTap = () => {
+    if (walkDrawerOpen || openPinId || guideOpen || infoOpen) {
+      if (walkDrawerOpen) setWalkDrawerOpen(false)
+      if (openPinId) setOpenPinId(null)
+      if (guideOpen) setGuideOpen(false)
+      if (infoOpen) setInfoOpen(false)
+      return
+    }
+    if (entryDone && earthMode === 'hidden') {
+      setUiHidden((v) => !v)
     }
   }
 
@@ -888,6 +1006,79 @@ export default function ExpeditoHouseTour() {
     })
   }, [activeNodeId, cutaway])
 
+  // Unified deduplicated camera angles & walkthrough clips for the collapsible Walk drawer
+  const unifiedDrawerViews = useMemo(() => {
+    type DrawerViewItem = {
+      key: string
+      label: string
+      angleIdx: number | null
+      clipIdx: number | null
+    }
+    const items: DrawerViewItem[] = []
+    const byNorm = new Map<string, DrawerViewItem>()
+
+    activeNode.angles.forEach((ang, idx) => {
+      const norm = ang.label.trim().toLowerCase()
+      const existing = byNorm.get(norm)
+      if (!existing) {
+        const entry: DrawerViewItem = {
+          key: `ang-${ang.id}-${idx}`,
+          label: ang.label,
+          angleIdx: idx,
+          clipIdx: null,
+        }
+        items.push(entry)
+        byNorm.set(norm, entry)
+      }
+    })
+
+    activeNode.clips.forEach((clip, idx) => {
+      const norm = clip.label.trim().toLowerCase()
+      const existing = byNorm.get(norm)
+      if (existing) {
+        if (existing.clipIdx === null) existing.clipIdx = idx
+      } else {
+        const entry: DrawerViewItem = {
+          key: `clip-${clip.id}-${idx}`,
+          label: clip.label,
+          angleIdx: null,
+          clipIdx: idx,
+        }
+        items.push(entry)
+        byNorm.set(norm, entry)
+      }
+    })
+
+    return items
+  }, [activeNode.angles, activeNode.clips])
+
+  const updateChipsFade = useCallback(() => {
+    const el = chipsScrollRef.current
+    if (!el) return
+    const left = el.scrollLeft > 6
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 6
+    setChipsFade((prev) =>
+      prev.left === left && prev.right === right ? prev : { left, right },
+    )
+  }, [])
+
+  useEffect(() => {
+    updateChipsFade()
+    window.addEventListener('resize', updateChipsFade)
+    return () => window.removeEventListener('resize', updateChipsFade)
+  }, [updateChipsFade])
+
+  useEffect(() => {
+    const el = chipsScrollRef.current
+    if (!el) return
+    const activeChip = el.querySelector<HTMLButtonElement>('[aria-current="location"]')
+    if (activeChip) {
+      activeChip.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+    }
+    const t = window.setTimeout(updateChipsFade, 260)
+    return () => window.clearTimeout(t)
+  }, [activeNodeId, updateChipsFade])
+
   const minimapX = activeNode.planCoords.x * 300
   const minimapY = activeNode.planCoords.y * 200
   const minimapRot =
@@ -897,10 +1088,18 @@ export default function ExpeditoHouseTour() {
   const slideTotal = currentClip ? activeNode.clips.length : activeNode.angles.length
   const slideIndex = currentClip ? (activeClipIdx ?? 0) : activeAngleIdx
   const slideCaption = currentClip ? currentClip.label : currentAngle?.label || activeNode.name
+  const chipsFadeClass =
+    chipsFade.left && chipsFade.right
+      ? 'fade-both'
+      : chipsFade.left
+        ? 'fade-left'
+        : chipsFade.right
+          ? 'fade-right'
+          : ''
 
   return (
     <div
-      className={`tour-root ${switches.curtains ? 'is-twilight' : 'is-daylight'} mode-${viewModeKey}`}
+      className={`tour-root ${switches.curtains ? 'is-twilight' : 'is-daylight'} mode-${viewModeKey} ${uiHidden ? 'is-ui-hidden' : ''}`}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault()
@@ -911,9 +1110,17 @@ export default function ExpeditoHouseTour() {
       <div
         ref={mountRef}
         className={`tour-3d-canvas ${draggingCanvas ? 'grabbing' : ''}`}
+        onPointerDown={(e) => {
+          bgTapRef.current = { x: e.clientX, y: e.clientY, moved: false }
+        }}
+        onPointerMove={(e) => {
+          if (Math.hypot(e.clientX - bgTapRef.current.x, e.clientY - bgTapRef.current.y) > 6) {
+            bgTapRef.current.moved = true
+          }
+        }}
         onClick={() => {
-          if (openPinId) setOpenPinId(null)
-          if (guideOpen) setGuideOpen(false)
+          if (bgTapRef.current.moved) return
+          handleBackgroundTap()
         }}
       />
 
@@ -923,11 +1130,16 @@ export default function ExpeditoHouseTour() {
           mediaDragRef.current.active ? 'grabbing' : ''
         }`}
         onPointerDown={(e) => {
+          bgTapRef.current = { x: e.clientX, y: e.clientY, moved: false }
           mediaDragRef.current = { active: true, x: e.clientX, y: e.clientY }
           setInteractCount((c) => c + 1)
         }}
         onPointerMove={(e) => {
           if (!mediaDragRef.current.active) return
+          if (Math.hypot(e.clientX - bgTapRef.current.x, e.clientY - bgTapRef.current.y) > 6) {
+            bgTapRef.current.moved = true
+            if (walkDrawerOpen) setWalkDrawerOpen(false)
+          }
           const dx = (e.clientX - mediaDragRef.current.x) / window.innerWidth
           const dy = (e.clientY - mediaDragRef.current.y) / window.innerHeight
           mediaDragRef.current.x = e.clientX
@@ -941,7 +1153,8 @@ export default function ExpeditoHouseTour() {
           mediaDragRef.current.active = false
         }}
         onClick={() => {
-          if (openPinId) setOpenPinId(null)
+          if (bgTapRef.current.moved) return
+          handleBackgroundTap()
         }}
       >
         {/* Outgoing media layer for seamless crossfade without black blink */}
@@ -1010,7 +1223,7 @@ export default function ExpeditoHouseTour() {
 
       {/* Layer 2: Sleek Minimal Glowing 3D Hotspot Pins & Architectural Detail Dots */}
       {entryDone && !currentClip && (
-        <div className="tour-pins">
+        <div className={`tour-pins ${uiHidden ? 'is-hidden' : ''}`}>
           {visiblePins.map((pin: TourPin) => {
             let sx = 0
             let sy = 0
@@ -1125,8 +1338,8 @@ export default function ExpeditoHouseTour() {
       )}
 
       {/* Layer 3: Warm Architectural Studio Smoked-Glass Interface */}
-      <div className="tour-ui">
-        {/* Top-Left Logo + Auto-Collapsing Compact Info Card / "?" Button */}
+      <div className={`tour-ui ${uiHidden ? 'is-hidden' : ''}`}>
+        {/* Top-Left Logo + Auto-Collapsing Compact Info Card / "?" & Hide-UI Eye Buttons */}
         <button
           type="button"
           className="tour-logo t-d"
@@ -1136,31 +1349,66 @@ export default function ExpeditoHouseTour() {
           Expedito House
         </button>
 
-        {/* Compact Intro/Info Card that auto-collapses into a sleek "?" button on interaction */}
-        <div className="tour-info-anchor">
+        {/* Compact Intro/Info Card that auto-collapses into sleek "?" + Eye buttons */}
+        <div className={`tour-info-anchor ${isWalk ? 'in-walk' : 'in-model'}`}>
           {!infoOpen ? (
-            <button
-              type="button"
-              className="tour-info-btn"
-              aria-label={`Show info for ${activeNode.heading}`}
-              aria-expanded={false}
-              title="Architecture info"
-              onClick={() => setInfoOpen(true)}
-            >
-              <span aria-hidden="true">?</span>
-            </button>
+            <div className="tour-info-controls">
+              <button
+                type="button"
+                className="tour-info-btn"
+                aria-label={`Show info for ${activeNode.heading}`}
+                aria-expanded={false}
+                title="Architecture info"
+                onClick={() => {
+                  setWalkDrawerOpen(false)
+                  setInfoOpen(true)
+                }}
+              >
+                <span aria-hidden="true">?</span>
+              </button>
+              <button
+                type="button"
+                className="tour-info-btn tour-eye-btn"
+                aria-label="Hide all UI overlays for a full unobstructed view"
+                aria-pressed={uiHidden}
+                title="Hide UI (or tap house background)"
+                onClick={() => {
+                  setWalkDrawerOpen(false)
+                  setGuideOpen(false)
+                  setOpenPinId(null)
+                  setUiHidden(true)
+                }}
+              >
+                <Eye size={15} strokeWidth={2.1} aria-hidden="true" />
+              </button>
+            </div>
           ) : (
             <header key={activeNode.id} className="tour-heading">
               <div className="tour-heading-top">
                 <div className="tour-heading-level t-l">{activeNode.levelLabel}</div>
-                <button
-                  type="button"
-                  className="tour-heading-close"
-                  aria-label="Collapse info card"
-                  onClick={() => setInfoOpen(false)}
-                >
-                  ×
-                </button>
+                <div className="tour-heading-actions">
+                  <button
+                    type="button"
+                    className="tour-heading-close"
+                    aria-label="Hide all UI overlays"
+                    title="Hide UI"
+                    onClick={() => {
+                      setInfoOpen(false)
+                      setWalkDrawerOpen(false)
+                      setUiHidden(true)
+                    }}
+                  >
+                    <Eye size={13} strokeWidth={2.1} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="tour-heading-close"
+                    aria-label="Collapse info card"
+                    onClick={() => setInfoOpen(false)}
+                  >
+                    ×
+                  </button>
+                </div>
               </div>
               <h1 className="t-d">{activeNode.heading}</h1>
               <p>{activeNode.text}</p>
@@ -1206,6 +1454,9 @@ export default function ExpeditoHouseTour() {
             aria-pressed={earthMode === 'hidden' && activeNodeId >= 2}
             onClick={() => {
               setEarthMode('hidden')
+              if (activeNodeId >= 2 && walkMode === 'media') {
+                setWalkMode('3d')
+              }
               goToNode(lastWalkNode)
             }}
           >
@@ -1246,7 +1497,7 @@ export default function ExpeditoHouseTour() {
           </div>
         )}
 
-        {/* Top-Right Controls: How to Use + Tour Guide + Live Architectural "N" Compass cleanly below */}
+        {/* Top-Right Controls: How to Use + Tour Guide */}
         <div className="tour-top-right">
           <div className="tour-top-right-row">
             <button
@@ -1255,6 +1506,7 @@ export default function ExpeditoHouseTour() {
               aria-expanded={helpOpen}
               onClick={() => {
                 setGuideOpen(false)
+                setWalkDrawerOpen(false)
                 setHelpOpen((v) => !v)
               }}
             >
@@ -1267,13 +1519,17 @@ export default function ExpeditoHouseTour() {
               aria-expanded={guideOpen}
               onClick={() => {
                 setHelpOpen(false)
+                setWalkDrawerOpen(false)
                 setGuideOpen((v) => !v)
               }}
             >
               Tour guide <span className="tour-guide-badge">{savedSpots.length}</span>
             </button>
           </div>
+        </div>
 
+        {/* Top-Right Corner Widgets: Architectural "N" Compass & Compact Minimap */}
+        <div className={`tour-corner-widgets ${isWalk ? 'in-walk' : 'in-model'}`}>
           {!showRealMedia && (
             <button
               type="button"
@@ -1292,9 +1548,28 @@ export default function ExpeditoHouseTour() {
               </span>
             </button>
           )}
+
+          {isWalk && (
+            <button
+              type="button"
+              className="tour-minimap tour-ui-stagger-1"
+              aria-label="Open top-down 3D floor plan"
+              onClick={() => goToNode(0)}
+            >
+              <img src="/andrew/plan.jpg" alt="Expedito House architectural floor plan minimap" />
+              <svg viewBox="0 0 300 200" aria-hidden="true">
+                <g
+                  transform={`translate(${minimapX.toFixed(1)}, ${minimapY.toFixed(1)}) rotate(${minimapRot.toFixed(1)})`}
+                >
+                  <path d="M0 0 L-26 -46 A53 53 0 0 1 26 -46Z" fill="rgba(224,159,69,0.42)" />
+                  <circle cx="0" cy="0" r="8.5" fill="#E09F45" stroke="#121418" strokeWidth="3.5" />
+                </g>
+              </svg>
+            </button>
+          )}
         </div>
 
-        {/* Gallery Prev/Next Directional Arrows & Caption/Counter/Dots HUD (in Real Media mode) */}
+        {/* Gallery Prev/Next Directional Arrows & Slim Caption/Counter/Dots HUD (in Real Media mode) */}
         {showRealMedia && slideTotal > 1 && (
           <>
             <button
@@ -1316,195 +1591,325 @@ export default function ExpeditoHouseTour() {
           </>
         )}
 
-        {showRealMedia && (
-          <div
-            className={`tour-gallery-hud ${hasSwitches ? 'above-switches' : ''}`}
-            aria-live="polite"
-          >
+        {showRealMedia && !walkDrawerOpen && (
+          <div className="tour-gallery-hud" aria-live="polite">
             <div key={`cap-${activeNodeId}-${slideIndex}-${currentClip ? 'v' : 'i'}`} className="tour-gallery-caption">
-              <span className="tour-gallery-room t-l">{activeNode.name}</span>
+              <span className="tour-gallery-room t-l">{activeNode.shortName}</span>
               <span className="tour-gallery-sep" aria-hidden="true">·</span>
               <span className="tour-gallery-title">{slideCaption}</span>
             </div>
-            {slideTotal > 1 && (
-              <div className="tour-gallery-meta">
-                <div className="tour-gallery-dots" role="tablist" aria-label="Slide navigation">
-                  {Array.from({ length: slideTotal }).map((_, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      role="tab"
-                      aria-selected={idx === slideIndex}
-                      aria-label={`View ${idx + 1} of ${slideTotal}`}
-                      className={`tour-gallery-dot ${idx === slideIndex ? 'active' : ''}`}
-                      onClick={() => {
-                        if (currentClip) playClip(idx)
-                        else selectAngle(idx)
-                      }}
-                    />
-                  ))}
-                </div>
-                <span
-                  key={`cnt-${slideIndex}-${slideTotal}`}
-                  className="tour-gallery-counter t-l"
+            {currentClip ? (
+              <div className="tour-gallery-scrub">
+                <button
+                  type="button"
+                  className="tour-gallery-playbtn"
+                  aria-label={clipPlaying ? 'Pause walkthrough video' : 'Resume walkthrough video'}
+                  onClick={toggleClipPlay}
                 >
-                  {slideIndex + 1} / {slideTotal}
-                </span>
+                  {clipPlaying ? (
+                    <Pause size={11} fill="currentColor" strokeWidth={2} aria-hidden="true" />
+                  ) : (
+                    <Play size={11} fill="currentColor" strokeWidth={2} aria-hidden="true" />
+                  )}
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={1000}
+                  value={clipProgress}
+                  aria-label="Video progress"
+                  onChange={(e) => {
+                    const v = videoRef.current
+                    const val = Number(e.target.value)
+                    setClipProgress(val)
+                    if (v && isFinite(v.duration) && v.duration > 0) {
+                      v.currentTime = (val / 1000) * v.duration
+                      setClipTimeText(formatTime(v.currentTime))
+                    }
+                  }}
+                />
+                <span className="tour-clip-time">{clipTimeText}</span>
               </div>
+            ) : (
+              slideTotal > 1 && (
+                <div className="tour-gallery-meta">
+                  <div className="tour-gallery-dots" role="tablist" aria-label="Slide navigation">
+                    {Array.from({ length: slideTotal }).map((_, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        role="tab"
+                        aria-selected={idx === slideIndex}
+                        aria-label={`View ${idx + 1} of ${slideTotal}`}
+                        className={`tour-gallery-dot ${idx === slideIndex ? 'active' : ''}`}
+                        onClick={() => selectAngle(idx)}
+                      />
+                    ))}
+                  </div>
+                  <span
+                    key={`cnt-${slideIndex}-${slideTotal}`}
+                    className="tour-gallery-counter t-l"
+                  >
+                    {slideIndex + 1} / {slideTotal}
+                  </span>
+                </div>
+              )
             )}
           </div>
         )}
 
-        {/* Right-Side 3D / Real Photo & HD Video Dock (in Walk View) */}
+        {/* Collapsible WALK Control Panel (Default collapsed; smoothly slides down when minimized) */}
         {isWalk && (
-          <section
-            key={`dock-${viewModeKey}`}
-            className="tour-media-dock tour-ui-stagger-2"
-            aria-label="Room view mode and footage"
-          >
-            <div className="tour-mode-toggle" role="group" aria-label="View mode">
-              <button
-                type="button"
-                className="tour-mode-btn t-l"
-                aria-pressed={walkMode === '3d'}
-                onClick={() => {
-                  setWalkMode('3d')
-                  setActiveClipIdx(null)
-                  setClipPlaying(false)
-                }}
-              >
-                3D Interior
-              </button>
-              <button
-                type="button"
-                className="tour-mode-btn t-l"
-                aria-pressed={walkMode === 'media'}
-                onClick={() => {
-                  triggerSlideTransition('fade')
-                  setWalkMode('media')
-                }}
-              >
-                Real Photos
-              </button>
-            </div>
-
-            <div className="tour-dock-head t-l">
-              <span>Camera angles</span>
-              <span>{activeNode.angles.length} views</span>
-            </div>
-            <div className="tour-angle-list">
-              {activeNode.angles.map((ang, idx) => (
-                <button
-                  key={ang.id}
-                  type="button"
-                  className="tour-angle-btn t-l"
-                  aria-pressed={
-                    walkMode === 'media' && activeClipIdx === null && activeAngleIdx === idx
-                  }
-                  onClick={() => selectAngle(idx)}
-                >
-                  {ang.label}
-                </button>
-              ))}
-            </div>
-
-            {activeNode.clips.length > 0 && (
-              <div className="tour-clip-section">
-                <button
-                  type="button"
-                  className={`tour-clip-play t-l ${
-                    activeClipIdx !== null && clipPlaying ? 'playing' : ''
-                  }`}
-                  onClick={toggleClipPlay}
-                >
-                  <span>
-                    {activeClipIdx !== null
-                      ? clipPlaying
-                        ? 'Pause walkthrough video'
-                        : 'Resume video'
-                      : `Play ${activeNode.clips[0].label}`}
+          <>
+            {walkDrawerOpen && (
+              <div
+                className="tour-drawer-scrim"
+                aria-hidden="true"
+                onClick={() => setWalkDrawerOpen(false)}
+              />
+            )}
+            <section
+              className={`tour-walk-drawer ${walkDrawerOpen ? 'is-open' : 'is-minimized'}`}
+              role="dialog"
+              aria-hidden={!walkDrawerOpen}
+              aria-label={`${activeNode.name} controls, camera angles and lighting`}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="tour-drawer-handle" aria-hidden="true" />
+              <div className="tour-drawer-header">
+                <div className="tour-drawer-title-group">
+                  <span className="tour-drawer-kicker t-l">{activeNode.name}</span>
+                  <span className="tour-drawer-count t-l">
+                    {unifiedDrawerViews.length} views
                   </span>
-                  <span>{activeClipIdx !== null && clipPlaying ? '❚❚' : '▶'}</span>
+                </div>
+                <button
+                  type="button"
+                  className="tour-drawer-close"
+                  aria-label="Minimize control panel"
+                  tabIndex={walkDrawerOpen ? 0 : -1}
+                  onClick={() => setWalkDrawerOpen(false)}
+                >
+                  <X size={15} strokeWidth={2.2} aria-hidden="true" />
                 </button>
+              </div>
 
-                {activeClipIdx !== null && (
-                  <div className="tour-clip-scrub">
-                    <input
-                      type="range"
-                      min={0}
-                      max={1000}
-                      value={clipProgress}
-                      aria-label="Video progress"
-                      onChange={(e) => {
-                        const v = videoRef.current
-                        const val = Number(e.target.value)
-                        setClipProgress(val)
-                        if (v && isFinite(v.duration) && v.duration > 0) {
-                          v.currentTime = (val / 1000) * v.duration
-                          setClipTimeText(formatTime(v.currentTime))
-                        }
-                      }}
-                    />
-                    <span className="tour-clip-time">{clipTimeText}</span>
-                  </div>
-                )}
+              {/* 3D Interior / Real Photos Toggle + Play Walkthrough Row */}
+              <div className="tour-drawer-top-actions">
+                <div className="tour-drawer-mode-toggle" role="group" aria-label="View mode">
+                  <button
+                    type="button"
+                    className="tour-drawer-mode-btn t-l"
+                    aria-pressed={walkMode === '3d'}
+                    tabIndex={walkDrawerOpen ? 0 : -1}
+                    onClick={() => {
+                      setWalkMode('3d')
+                      setActiveClipIdx(null)
+                      setClipPlaying(false)
+                      setWalkDrawerOpen(false)
+                    }}
+                  >
+                    3D Interior
+                  </button>
+                  <button
+                    type="button"
+                    className="tour-drawer-mode-btn t-l"
+                    aria-pressed={walkMode === 'media'}
+                    tabIndex={walkDrawerOpen ? 0 : -1}
+                    onClick={() => {
+                      if (walkMode !== 'media') triggerSlideTransition('fade')
+                      setWalkMode('media')
+                      setWalkDrawerOpen(false)
+                    }}
+                  >
+                    Real Photos
+                  </button>
+                </div>
 
-                {activeNode.clips.length > 1 && (
-                  <div className="tour-clip-tabs">
-                    {activeNode.clips.map((c, idx) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        className={`tour-clip-tab t-l ${activeClipIdx === idx ? 'active' : ''}`}
-                        onClick={() => playClip(idx)}
-                      >
-                        {c.label}
-                      </button>
-                    ))}
-                  </div>
+                {activeNode.clips.length > 0 && (
+                  <button
+                    type="button"
+                    className={`tour-drawer-play-cta t-l ${
+                      activeClipIdx !== null && clipPlaying ? 'is-playing' : ''
+                    }`}
+                    tabIndex={walkDrawerOpen ? 0 : -1}
+                    onClick={toggleClipPlay}
+                  >
+                    {activeClipIdx !== null && clipPlaying ? (
+                      <>
+                        <Pause size={12} fill="currentColor" strokeWidth={2} aria-hidden="true" />
+                        <span>Pause</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play size={12} fill="currentColor" strokeWidth={2} aria-hidden="true" />
+                        <span>
+                          {activeClipIdx !== null ? 'Resume' : `Play ${activeNode.clips[0].label}`}
+                        </span>
+                      </>
+                    )}
+                  </button>
                 )}
               </div>
-            )}
-          </section>
+
+              {/* Deduplicated Angles & Clips Grid */}
+              <div className="tour-drawer-section">
+                <div className="tour-drawer-label t-l">Camera angles &amp; clips</div>
+                <div className="tour-drawer-grid">
+                  {unifiedDrawerViews.map((item) => {
+                    const isAngleActive =
+                      item.angleIdx !== null &&
+                      walkMode === 'media' &&
+                      activeClipIdx === null &&
+                      activeAngleIdx === item.angleIdx
+                    const isClipActive =
+                      item.clipIdx !== null &&
+                      walkMode === 'media' &&
+                      activeClipIdx === item.clipIdx
+
+                    if (item.angleIdx !== null && item.clipIdx !== null) {
+                      const aIdx = item.angleIdx
+                      const cIdx = item.clipIdx
+                      return (
+                        <div
+                          key={item.key}
+                          className={`tour-drawer-chip-split ${isAngleActive || isClipActive ? 'is-active' : ''}`}
+                        >
+                          <button
+                            type="button"
+                            className={`tour-drawer-chip-main t-l ${isAngleActive ? 'is-selected' : ''}`}
+                            aria-pressed={isAngleActive}
+                            tabIndex={walkDrawerOpen ? 0 : -1}
+                            onClick={() => selectAngle(aIdx)}
+                          >
+                            <span className="tour-drawer-chip-text">{item.label}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`tour-drawer-chip-play ${isClipActive ? 'is-selected' : ''}`}
+                            aria-label={`Play ${item.label} walkthrough video`}
+                            aria-pressed={isClipActive}
+                            title={`Play ${item.label} video`}
+                            tabIndex={walkDrawerOpen ? 0 : -1}
+                            onClick={() => playClip(cIdx)}
+                          >
+                            <Play size={11} fill="currentColor" strokeWidth={2} aria-hidden="true" />
+                          </button>
+                        </div>
+                      )
+                    }
+
+                    if (item.angleIdx !== null) {
+                      const aIdx = item.angleIdx
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          className={`tour-drawer-chip t-l ${isAngleActive ? 'is-selected' : ''}`}
+                          aria-pressed={isAngleActive}
+                          tabIndex={walkDrawerOpen ? 0 : -1}
+                          onClick={() => selectAngle(aIdx)}
+                        >
+                          <span className="tour-drawer-chip-text">{item.label}</span>
+                        </button>
+                      )
+                    }
+
+                    const cIdx = item.clipIdx!
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        className={`tour-drawer-chip is-clip t-l ${isClipActive ? 'is-selected' : ''}`}
+                        aria-pressed={isClipActive}
+                        tabIndex={walkDrawerOpen ? 0 : -1}
+                        onClick={() => playClip(cIdx)}
+                      >
+                        <Play size={11} fill="currentColor" strokeWidth={2} className="shrink-0" aria-hidden="true" />
+                        <span className="tour-drawer-chip-text">{item.label}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              {/* Room Light & Gate Toggles (kept neatly inside the collapsible panel) */}
+              {hasSwitches && (
+                <div className="tour-drawer-section tour-drawer-switches-section">
+                  <div className="tour-drawer-label t-l">Lights &amp; controls</div>
+                  <div className="tour-drawer-switches">
+                    {activeNode.switches.map((id) => {
+                      const def = SWITCH_DEFS.find((s) => s.id === id)!
+                      const isOn = switches[id]
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          role="switch"
+                          aria-checked={isOn}
+                          tabIndex={walkDrawerOpen ? 0 : -1}
+                          aria-label={
+                            id === 'curtains'
+                              ? `${def.label} — ${isOn ? 'Twilight mode' : 'Daylight mode'}`
+                              : def.label
+                          }
+                          className={`tour-sw-pill ${isOn ? 'is-on' : ''}`}
+                          onClick={() => toggleSwitch(id)}
+                        >
+                          <span className="tour-sw-indicator" aria-hidden="true" />
+                          <span className="tour-sw-label t-l">{def.label}</span>
+                          {id === 'curtains' && (
+                            <span className="tour-sw-mode">{isOn ? 'Twilight' : 'Day'}</span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+            </section>
+          </>
         )}
 
-        {/* Interactive Minimap (visible while walking, cleanly positioned below compass) */}
-        {isWalk && (
+        {/* Compact "Controls ▲" / "Minimize ▼" Toggle Pill directly above Bottom Room Bar */}
+        {(isWalk || hasSwitches) && (
           <button
             type="button"
-            className={`tour-minimap tour-ui-stagger-1 ${showRealMedia ? 'no-compass' : ''}`}
-            aria-label="Open top-down 3D floor plan"
-            onClick={() => goToNode(0)}
+            className={`tour-controls-toggle t-l ${walkDrawerOpen ? 'is-open' : ''} ${
+              isWalk ? 'in-walk' : 'mobile-only'
+            }`}
+            aria-expanded={walkDrawerOpen}
+            onClick={() => {
+              setInfoOpen(false)
+              setOpenPinId(null)
+              setGuideOpen(false)
+              setWalkDrawerOpen((v) => !v)
+            }}
           >
-            <img src="/andrew/plan.jpg" alt="Expedito House architectural floor plan minimap" />
-            <svg viewBox="0 0 300 200" aria-hidden="true">
-              <g
-                transform={`translate(${minimapX.toFixed(1)}, ${minimapY.toFixed(1)}) rotate(${minimapRot.toFixed(1)})`}
-              >
-                <path d="M0 0 L-26 -46 A53 53 0 0 1 26 -46Z" fill="rgba(224,159,69,0.42)" />
-                <circle cx="0" cy="0" r="8.5" fill="#E09F45" stroke="#121418" strokeWidth="3.5" />
-              </g>
-            </svg>
+            <span>{walkDrawerOpen ? 'Minimize' : 'Controls'}</span>
+            <span className="tour-controls-caret" aria-hidden="true">
+              {walkDrawerOpen ? '▼' : '▲'}
+            </span>
           </button>
         )}
 
-        {/* Interactive Hint (positioned cleanly above centered light-switch bar) */}
-        {entryDone && interactCount < 3 && !showRealMedia && (
-          <div className={`tour-hint ${hasSwitches ? 'above-switches' : ''}`} role="status">
+        {/* Interactive Hint (positioned cleanly above bottom controls) */}
+        {entryDone && interactCount < 3 && !showRealMedia && !walkDrawerOpen && (
+          <div className={`tour-hint ${hasSwitches || isWalk ? 'above-switches' : ''}`} role="status">
             <span className="tour-keycap t-l">{isWalk ? 'WASD' : 'DRAG'}</span>
             <span>
               {isWalk
-                ? 'to walk room-to-room. Drag to look around or switch to Real Photos.'
+                ? 'to walk room-to-room. Drag to look around or tap Controls ▲.'
                 : 'to orbit 360° around Expedito House. Scroll to zoom or hover any glowing pin.'}
             </span>
           </div>
         )}
 
-        {/* Centered Compact Floating Light & Gate Switch Bar (Never triggers horizontal scrollbar) */}
-        {hasSwitches && (
+        {/* Centered Compact Floating Light & Gate Switch Bar (Desktop 3D View; collapsible on mobile via Controls ▲) */}
+        {!isWalk && hasSwitches && (
           <section
             key={`sw-${activeNode.id}`}
-            className="tour-switches tour-ui-stagger-2"
+            className={`tour-switches tour-ui-stagger-2 ${walkDrawerOpen ? 'is-open' : 'is-minimized'}`}
             aria-label="Live house lighting and gate controls"
           >
             {activeNode.switches.map((id) => {
@@ -1535,27 +1940,46 @@ export default function ExpeditoHouseTour() {
           </section>
         )}
 
-        {/* Bottom Room Navigation Bar (All 8 Spaces across all 3 levels) */}
-        <nav className="tour-chips tour-ui-stagger-3" aria-label="House spaces">
-          {WALK_NODE_IDS.map((id) => {
-            const n = nodes.find((x) => x.id === id)!
-            return (
-              <button
-                key={id}
-                type="button"
-                className="tour-chip-btn t-l"
-                aria-current={activeNodeId === id ? 'location' : undefined}
-                onClick={() => goToNode(id)}
-              >
-                {n.shortName}
-              </button>
-            )
-          })}
+        {/* Bottom Room Navigation Bar (Strictly One Slim 44px-48px Row with Edge Fade Gradients) */}
+        <nav className="tour-chips-shell tour-ui-stagger-3" aria-label="House spaces">
+          <div
+            ref={chipsScrollRef}
+            className={`tour-chips-scroll ${chipsFadeClass}`}
+            onScroll={updateChipsFade}
+          >
+            {WALK_NODE_IDS.map((id) => {
+              const n = nodes.find((x) => x.id === id)!
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className="tour-chip-btn t-l"
+                  aria-current={activeNodeId === id ? 'location' : undefined}
+                  onClick={() => goToNode(id)}
+                >
+                  {n.shortName}
+                </button>
+              )
+            })}
+          </div>
         </nav>
       </div>
 
+      {/* Minimal Floating Restore Button when UI is hidden for 100% Pure View */}
+      {uiHidden && entryDone && earthMode === 'hidden' && (
+        <button
+          type="button"
+          className="tour-unhide-btn t-l"
+          aria-label="Show UI"
+          onClick={() => setUiHidden(false)}
+        >
+          <EyeOff size={14} strokeWidth={2.2} aria-hidden="true" />
+          <span>Show UI</span>
+        </button>
+      )}
+
       {/* Tour Guide Drawer (Dark Smoked Glass + Warm Amber Accent) */}
-      {guideOpen && (
+      {guideOpen && !uiHidden && (
         <aside className="tour-guide-panel" aria-label="Tour guide and saved spots">
           <div className="tour-guide-head">
             <h2 className="t-d text-2xl">Tour guide</h2>
