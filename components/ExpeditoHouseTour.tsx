@@ -24,8 +24,12 @@ import {
 import GoogleEarthZoom, { EarthAnimMode } from './GoogleEarthZoom'
 import './tour.css'
 
+// =========================================================================
+// 1. CONFIG & VIEW PRESETS
+// =========================================================================
 type WalkVisualMode = '3d' | 'media'
 type SlideDirection = 'next' | 'prev' | 'fade'
+type ExteriorOrbitId = 'hero' | 'front' | 'left' | 'right' | 'back'
 
 const CUTAWAY_OPTIONS: { id: FloorLevel; label: string }[] = [
   { id: 'cutaway', label: 'Roof off' },
@@ -33,6 +37,20 @@ const CUTAWAY_OPTIONS: { id: FloorLevel; label: string }[] = [
   { id: 'upper', label: '2F + Balcony' },
   { id: 'ground', label: 'Ground floor' },
   { id: 'lower', label: 'Lower closet' },
+]
+
+const EXTERIOR_ORBIT_PRESETS: {
+  id: ExteriorOrbitId
+  label: string
+  pos: [number, number, number]
+  target: [number, number, number]
+  fov: number
+}[] = [
+  { id: 'hero', label: '3/4 Full', pos: [19.4, 11.2, 21.6], target: [-0.2, 2.2, 0.0], fov: 44 },
+  { id: 'front', label: 'Front', pos: [0.0, 5.4, 21.8], target: [0.0, 2.4, 0.4], fov: 42 },
+  { id: 'left', label: 'Left side', pos: [-19.2, 7.6, 8.0], target: [-1.4, 2.2, -0.8], fov: 44 },
+  { id: 'right', label: 'Right side', pos: [19.4, 7.6, 7.8], target: [1.0, 2.2, -0.8], fov: 44 },
+  { id: 'back', label: 'Back & slope', pos: [-8.4, 8.2, -20.2], target: [0.0, 1.4, -2.0], fov: 44 },
 ]
 
 const VIEWER_GUIDE_STEPS = [
@@ -84,12 +102,17 @@ export default function ExpeditoHouseTour() {
   const [activeNodeId, setActiveNodeId] = useState<number>(1)
   const [lastWalkNode, setLastWalkNode] = useState<number>(2)
   const [cutaway, setCutaway] = useState<FloorLevel>('cutaway')
+  const [orbitPreset, setOrbitPreset] = useState<ExteriorOrbitId | null>('hero')
   const [walkMode, setWalkMode] = useState<WalkVisualMode>('3d')
   const [angleByNode, setAngleByNode] = useState<Record<number, number>>({})
   const [activeClipIdx, setActiveClipIdx] = useState<number | null>(null)
   const [clipPlaying, setClipPlaying] = useState(false)
   const [clipProgress, setClipProgress] = useState(0)
   const [clipTimeText, setClipTimeText] = useState('0:00')
+  const [mediaError, setMediaError] = useState<string | null>(null)
+  const [webglError, setWebglError] = useState<string | null>(null)
+  const [webglLost, setWebglLost] = useState(false)
+  const [minimapFailed, setMinimapFailed] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [infoOpen, setInfoOpen] = useState(true)
@@ -128,6 +151,7 @@ export default function ExpeditoHouseTour() {
   const prevSlideTimerRef = useRef<number | null>(null)
   const earthZoomOutTimerRef = useRef<number | null>(null)
   const cutawayTimerRef = useRef<number | null>(null)
+  const uploadedUrlsRef = useRef<string[]>([])
   const currentMediaSrcRef = useRef<{ kind: 'img' | 'video'; src: string } | null>(null)
 
   const mountRef = useRef<HTMLDivElement | null>(null)
@@ -217,6 +241,7 @@ export default function ExpeditoHouseTour() {
 
   useEffect(() => {
     currentMediaSrcRef.current = activeMediaDescriptor
+    setMediaError(null)
   }, [activeMediaDescriptor])
 
   const clearPendingViewTimers = useCallback(() => {
@@ -234,6 +259,8 @@ export default function ExpeditoHouseTour() {
     return () => {
       if (prevSlideTimerRef.current) window.clearTimeout(prevSlideTimerRef.current)
       clearPendingViewTimers()
+      uploadedUrlsRef.current.forEach((u) => URL.revokeObjectURL(u))
+      uploadedUrlsRef.current = []
     }
   }, [clearPendingViewTimers])
 
@@ -315,7 +342,9 @@ export default function ExpeditoHouseTour() {
         } else if (level === 'ground') {
           startCameraFlight([11.6, 10.2, 12.8], [-0.2, 1.0, 0.2], 40, 1.0)
         } else if (level === 'all') {
-          startCameraFlight([16.8, 12.2, 19.4], [-0.2, 2.0, 0.6], 42, 1.05)
+          const hero = EXTERIOR_ORBIT_PRESETS[0]
+          setOrbitPreset('hero')
+          startCameraFlight(hero.pos, hero.target, hero.fov, 1.05)
         } else {
           // cutaway ('Roof off')
           startCameraFlight([14.8, 12.6, 17.4], [-0.2, 1.6, 0.4], 42, 1.0)
@@ -323,6 +352,19 @@ export default function ExpeditoHouseTour() {
       }
     },
     [startCameraFlight, clearPendingViewTimers],
+  )
+
+  const flyToExteriorPreset = useCallback(
+    (id: ExteriorOrbitId) => {
+      const preset = EXTERIOR_ORBIT_PRESETS.find((p) => p.id === id)
+      if (!preset) return
+      setInfoOpen(false)
+      setWalkDrawerOpen(false)
+      setGuideOpen(false)
+      setOrbitPreset(id)
+      startCameraFlight(preset.pos, preset.target, preset.fov, 1.0)
+    },
+    [startCameraFlight],
   )
 
   const goToNode = useCallback(
@@ -541,16 +583,30 @@ export default function ExpeditoHouseTour() {
     camera.position.set(26, 26, 32)
     cameraRef.current = camera
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      powerPreference: 'high-performance',
-    })
+    // =========================================================================
+    // 3D RENDERER, CONTEXT LOSS RECOVERY & ORBIT CONTROLS
+    // =========================================================================
+    let renderer: THREE.WebGLRenderer
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: 'high-performance',
+      })
+    } catch {
+      setWebglError('3D WebGL view is unavailable on this browser. Switch to Real Photos to tour the house.')
+      setLoadPct(100)
+      setSceneReady(true)
+      return () => {
+        skyDome.geometry.dispose()
+        ;(skyDome.material as THREE.Material).dispose()
+      }
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
     renderer.setSize(container.clientWidth, container.clientHeight)
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = THREE.PCFShadowMap
     renderer.toneMapping = THREE.ACESFilmicToneMapping
-    renderer.toneMappingExposure = 1.12
+    renderer.toneMappingExposure = 1.15
     container.innerHTML = ''
     container.appendChild(renderer.domElement)
     rendererRef.current = renderer
@@ -571,6 +627,7 @@ export default function ExpeditoHouseTour() {
     controls.addEventListener('start', () => {
       flightRef.current = null
       setDraggingCanvas(true)
+      setOrbitPreset(null)
       setInfoOpen(false)
       setWalkDrawerOpen(false)
       setInteractCount((c) => c + 1)
@@ -586,19 +643,33 @@ export default function ExpeditoHouseTour() {
     }
     renderer.domElement.addEventListener('wheel', onCanvasWheel, { passive: true })
 
-    // Warm Architectural Studio Day <-> Twilight Lighting Rig
+    // Graceful WebGL context loss / restore handling (prevents blank/frozen screens on mobile)
+    let contextLost = false
+    const onContextLost = (ev: Event) => {
+      ev.preventDefault()
+      contextLost = true
+      setWebglLost(true)
+    }
+    const onContextRestored = () => {
+      contextLost = false
+      setWebglLost(false)
+    }
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false)
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false)
+
+    // Warm Architectural Studio Day <-> Twilight Lighting Rig (with side & rear fill so Full House 360° sides stay crisp!)
     const hemiSkyDay = new THREE.Color(0xf4f7ff)
-    const hemiSkyTwilight = new THREE.Color(0x4b6288)
+    const hemiSkyTwilight = new THREE.Color(0x637ea8)
     const hemiGroundDay = new THREE.Color(0x7d7468)
-    const hemiGroundTwilight = new THREE.Color(0x231d19)
-    const hemi = new THREE.HemisphereLight(hemiSkyTwilight.clone(), hemiGroundTwilight.clone(), 0.45)
+    const hemiGroundTwilight = new THREE.Color(0x362e28)
+    const hemi = new THREE.HemisphereLight(hemiSkyTwilight.clone(), hemiGroundTwilight.clone(), 0.62)
     scene.add(hemi)
 
     const sunDayColor = new THREE.Color(0xfff4e0)
-    const sunTwilightColor = new THREE.Color(0xffae63)
+    const sunTwilightColor = new THREE.Color(0xffb974)
     const sunDayPos = new THREE.Vector3(16, 24, 15)
-    const sunTwilightPos = new THREE.Vector3(18, 12.5, 14)
-    const sun = new THREE.DirectionalLight(sunTwilightColor.clone(), 0.55)
+    const sunTwilightPos = new THREE.Vector3(18, 13.5, 15)
+    const sun = new THREE.DirectionalLight(sunTwilightColor.clone(), 0.78)
     sun.position.copy(sunTwilightPos)
     sun.castShadow = true
     sun.shadow.mapSize.set(2048, 2048)
@@ -612,10 +683,17 @@ export default function ExpeditoHouseTour() {
     scene.add(sun)
 
     const fillDayColor = new THREE.Color(0xcde0ff)
-    const fillTwilightColor = new THREE.Color(0x5b78a8)
-    const fill = new THREE.DirectionalLight(fillTwilightColor.clone(), 0.28)
-    fill.position.set(-14, 12, -12)
+    const fillTwilightColor = new THREE.Color(0x7896c8)
+    const fill = new THREE.DirectionalLight(fillTwilightColor.clone(), 0.54)
+    fill.position.set(-16, 13, 12)
     scene.add(fill)
+
+    // Back/Side architectural rim light so rear slope & East/West walls stay readable in 360° Full House mode
+    const rimDayColor = new THREE.Color(0xffe9c8)
+    const rimTwilightColor = new THREE.Color(0x88a4d4)
+    const rim = new THREE.DirectionalLight(rimTwilightColor.clone(), 0.48)
+    rim.position.set(-12, 11, -18)
+    scene.add(rim)
 
     // Build full 3-level Expedito House architectural model
     const built = buildExpeditoHouse()
@@ -623,7 +701,7 @@ export default function ExpeditoHouseTour() {
     scene.add(built.root)
     houseRef.current = built
     setLoadPct(76)
-    window.setTimeout(() => {
+    const readyTimer = window.setTimeout(() => {
       setLoadPct(100)
       setSceneReady(true)
     }, 520)
@@ -638,6 +716,7 @@ export default function ExpeditoHouseTour() {
 
     const animate = (now: number) => {
       rafId = requestAnimationFrame(animate)
+      if (contextLost) return
       const dt = Math.min(0.05, (now - lastT) / 1000)
       lastT = now
 
@@ -658,18 +737,21 @@ export default function ExpeditoHouseTour() {
       skyUniforms.uTwilight.value = tw
       sceneFog.color.lerpColors(fogDayColor, fogTwilightColor, tw)
 
-      hemi.intensity = 0.94 + (0.34 - 0.94) * tw
+      hemi.intensity = 0.98 + (0.58 - 0.98) * tw
       hemi.color.lerpColors(hemiSkyDay, hemiSkyTwilight, tw)
       hemi.groundColor.lerpColors(hemiGroundDay, hemiGroundTwilight, tw)
 
-      sun.intensity = 1.66 + (0.44 - 1.66) * tw
+      sun.intensity = 1.66 + (0.76 - 1.66) * tw
       sun.color.lerpColors(sunDayColor, sunTwilightColor, tw)
       sun.position.lerpVectors(sunDayPos, sunTwilightPos, tw)
 
-      fill.intensity = 0.56 + (0.24 - 0.56) * tw
+      fill.intensity = 0.66 + (0.52 - 0.66) * tw
       fill.color.lerpColors(fillDayColor, fillTwilightColor, tw)
 
-      renderer.toneMappingExposure = 1.04 + 0.14 * tw
+      rim.intensity = 0.54 + (0.46 - 0.54) * tw
+      rim.color.lerpColors(rimDayColor, rimTwilightColor, tw)
+
+      renderer.toneMappingExposure = 1.06 + 0.16 * tw
 
       // Update live 3D lights, floor slicing lift/fade, fans, breeze trees, sun shades, and gate
       built.updateAnimation(dt, w, tw)
@@ -762,9 +844,15 @@ export default function ExpeditoHouseTour() {
     window.addEventListener('resize', onResize)
 
     return () => {
+      window.clearTimeout(readyTimer)
       cancelAnimationFrame(rafId)
       window.removeEventListener('resize', onResize)
       renderer.domElement.removeEventListener('wheel', onCanvasWheel)
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost, false)
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored, false)
+      built.dispose()
+      skyDome.geometry.dispose()
+      ;(skyDome.material as THREE.Material).dispose()
       controls.dispose()
       renderer.dispose()
     }
@@ -954,15 +1042,19 @@ export default function ExpeditoHouseTour() {
     }
   }
 
-  // Folder upload support (drag & drop or file picker)
+  // Folder upload support (drag & drop or file picker) with graceful empty-folder feedback & URL cleanup
   const handleFilesSelected = (fileList: FileList | null) => {
     if (!fileList || !fileList.length) return
     const files = Array.from(fileList).filter((f) =>
       /\.(png|jpe?g|webp|mp4|webm|mov)$/i.test(f.name),
     )
-    if (!files.length) return
+    if (!files.length) {
+      setStatusMsg('No supported photos (.jpg, .png, .webp) or videos (.mp4, .webm, .mov) found in that folder.')
+      return
+    }
     let imgs = 0
     let vids = 0
+    const createdUrls: string[] = []
     setNodes((prev) => {
       const clone = prev.map((n) => ({
         ...n,
@@ -972,6 +1064,7 @@ export default function ExpeditoHouseTour() {
       const targetIdx = activeNodeId >= 2 ? activeNodeId : 2
       for (const file of files) {
         const url = URL.createObjectURL(file)
+        createdUrls.push(url)
         const label = file.name.replace(/\.[^.]+$/, '').slice(0, 18)
         if (/\.(mp4|webm|mov)$/i.test(file.name)) {
           clone[targetIdx].clips.push({ id: `u-v-${Date.now()}-${vids}`, label, src: url })
@@ -983,6 +1076,7 @@ export default function ExpeditoHouseTour() {
       }
       return clone
     })
+    uploadedUrlsRef.current.push(...createdUrls)
     setStatusMsg(`Loaded ${imgs} custom photo(s) & ${vids} clip(s) into ${activeNode.name}.`)
   }
 
@@ -1124,6 +1218,24 @@ export default function ExpeditoHouseTour() {
         }}
       />
 
+      {/* Graceful WebGL unavailable or context-restoring notice */}
+      {(webglError || webglLost) && !showRealMedia && entryDone && (
+        <div className="tour-webgl-notice" role="alert">
+          <p>{webglError || 'Restoring 3D graphics context…'}</p>
+          {webglError && (
+            <button
+              type="button"
+              className="tour-guide-cta t-l"
+              onClick={() => {
+                goToNode(lastWalkNode, { forceMedia: true })
+              }}
+            >
+              Open Real Photos Tour
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Layer 1B: Real Photo & HD Walkthrough Video Stage (Smooth Crossfade + Zoom Settle + Directional Slide) */}
       <div
         className={`tour-media-stage ${showRealMedia ? 'visible' : ''} ${
@@ -1169,7 +1281,40 @@ export default function ExpeditoHouseTour() {
         )}
 
         {/* Active incoming slide frame with crossfade + zoom settle + directional slide */}
-        {showRealMedia && currentClip ? (
+        {showRealMedia && mediaError ? (
+          <div className="tour-media-fallback" role="status" onClick={(e) => e.stopPropagation()}>
+            <div className="tour-heading-level t-l">{activeNode.name}</div>
+            <h2 className="t-d text-xl">{slideCaption}</h2>
+            <p>{mediaError}</p>
+            <div className="tour-media-fallback-actions">
+              {currentClip && activeNode.angles.length > 0 && (
+                <button
+                  type="button"
+                  className="tour-pop-view t-l"
+                  onClick={() => {
+                    setMediaError(null)
+                    setActiveClipIdx(null)
+                    setClipPlaying(false)
+                  }}
+                >
+                  View room photo
+                </button>
+              )}
+              <button
+                type="button"
+                className="tour-pop-save saved t-l"
+                onClick={() => {
+                  setMediaError(null)
+                  setWalkMode('3d')
+                  setActiveClipIdx(null)
+                  setClipPlaying(false)
+                }}
+              >
+                Return to 3D interior
+              </button>
+            </div>
+          </div>
+        ) : showRealMedia && currentClip ? (
           <div
             key={`vid-${currentClip.src}-${slideNonce}`}
             className={`tour-slide-frame slide-enter-${slideDir}`}
@@ -1190,6 +1335,10 @@ export default function ExpeditoHouseTour() {
               playsInline
               loop
               autoPlay
+              onError={() => {
+                setClipPlaying(false)
+                setMediaError('This walkthrough clip could not be loaded. You can view the room photo or 3D interior instead.')
+              }}
               onTimeUpdate={(e) => {
                 const v = e.currentTarget
                 if (isFinite(v.duration) && v.duration > 0) {
@@ -1208,6 +1357,9 @@ export default function ExpeditoHouseTour() {
               src={currentAngle.src}
               alt={currentAngle.label}
               className="tour-media-img"
+              onError={() =>
+                setMediaError('This room photo could not be loaded right now. Return to the live 3D interior anytime.')
+              }
               style={{
                 transform: `scale(1.05) translate(${mediaPan.x}%, ${mediaPan.y}%)`,
                 filter: !switches.lights
@@ -1350,7 +1502,7 @@ export default function ExpeditoHouseTour() {
         </button>
 
         {/* Compact Intro/Info Card that auto-collapses into sleek "?" + Eye buttons */}
-        <div className={`tour-info-anchor ${isWalk ? 'in-walk' : 'in-model'}`}>
+        <div className={`tour-info-anchor ${isWalk ? 'in-walk' : 'in-model'} ${activeNodeId === 1 && cutaway === 'all' ? 'has-orbit' : ''}`}>
           {!infoOpen ? (
             <div className="tour-info-controls">
               <button
@@ -1497,6 +1649,27 @@ export default function ExpeditoHouseTour() {
           </div>
         )}
 
+        {/* Full-House 360° Exterior Side-by-Side Angle Presets (visible in 3D View -> Full house) */}
+        {activeNodeId === 1 && cutaway === 'all' && (
+          <div
+            className="tour-orbit-bar tour-ui-stagger-1"
+            role="group"
+            aria-label="Full house exterior angles"
+          >
+            {EXTERIOR_ORBIT_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className="tour-orbit-btn t-l"
+                aria-pressed={orbitPreset === preset.id}
+                onClick={() => flyToExteriorPreset(preset.id)}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Top-Right Controls: How to Use + Tour Guide */}
         <div className="tour-top-right">
           <div className="tour-top-right-row">
@@ -1529,7 +1702,7 @@ export default function ExpeditoHouseTour() {
         </div>
 
         {/* Top-Right Corner Widgets: Architectural "N" Compass & Compact Minimap */}
-        <div className={`tour-corner-widgets ${isWalk ? 'in-walk' : 'in-model'}`}>
+        <div className={`tour-corner-widgets ${isWalk ? 'in-walk' : 'in-model'} ${activeNodeId === 1 && cutaway === 'all' ? 'has-orbit' : ''}`}>
           {!showRealMedia && (
             <button
               type="button"
@@ -1556,7 +1729,13 @@ export default function ExpeditoHouseTour() {
               aria-label="Open top-down 3D floor plan"
               onClick={() => goToNode(0)}
             >
-              <img src="/andrew/plan.jpg" alt="Expedito House architectural floor plan minimap" />
+              {!minimapFailed && (
+                <img
+                  src="/andrew/plan.jpg"
+                  alt="Expedito House architectural floor plan minimap"
+                  onError={() => setMinimapFailed(true)}
+                />
+              )}
               <svg viewBox="0 0 300 200" aria-hidden="true">
                 <g
                   transform={`translate(${minimapX.toFixed(1)}, ${minimapY.toFixed(1)}) rotate(${minimapRot.toFixed(1)})`}
@@ -2172,6 +2351,9 @@ export default function ExpeditoHouseTour() {
             src="/andrew/tour/web/hero-dusk.jpg"
             alt="Expedito House at twilight in Catalunan Grande, Davao City"
             className="tour-entry-bg"
+            onError={(e) => {
+              e.currentTarget.style.display = 'none'
+            }}
           />
           <div className="tour-entry-scrim" aria-hidden="true" />
           <div className="tour-entry-drafting" aria-hidden="true" />

@@ -32,6 +32,7 @@ export interface BuiltHouse {
   materials: HouseMaterials
   applyCutaway: (level: FloorLevel, instant?: boolean) => void
   updateAnimation: (dt: number, weights: Record<SwitchId, number>, twilight?: number) => void
+  dispose: () => void
 }
 
 function addBox(
@@ -208,6 +209,10 @@ export function buildExpeditoHouse(): BuiltHouse {
   addBox(site, 44.0, 2.75, 10.6, 0, -1.55, 4.4, M.concrete, false, true)
   addBox(site, 16.5, 2.75, 4.7, -13.75, -1.55, -3.2, M.concrete, false, true)
   addBox(site, 15.6, 2.75, 4.7, 14.2, -1.55, -3.2, M.concrete, false, true)
+  // Solid lower concrete foundation under Kitchen, Dining & Staircase (X = -1.05..+6.4, Z = -5.45..-0.9) so back & right views never look hollow!
+  addBox(site, 7.45, 2.75, 4.55, 2.68, -1.55, -3.18, M.concrete, true, true)
+  // Subtle lower basement plinth band & rear hillside concrete terrace landing
+  addBox(site, 12.6, 0.24, 2.4, -0.1, -2.62, -6.5, M.concrete, false, true)
 
   // Sloped rear garden lawn ramps descending smoothly from upper side yards to the rear hillside
   const leftSlope = addBox(site, 15.5, 0.32, 7.2, -14.2, -1.52, -8.5, M.grass, false, true)
@@ -309,26 +314,59 @@ export function buildExpeditoHouse(): BuiltHouse {
   buildGateLeaf(gateRightPivot, -1, 1.92)
   site.add(gateLeftPivot, gateRightPivot)
 
-  // Right (East) concrete firewall & West perimeter wall
+  // Right (East) concrete firewall, upper blue-grey architectural wrap, stairwell frosted window & West perimeter wall
   addBox(site, 0.22, 6.2, 10.6, 6.1, 3.0, -0.4, M.concrete)
+  addBox(site, 0.08, 3.0, 7.85, 6.22, 4.55, -1.25, M.blueGreyFacade) // East 2F architectural side cladding
+  addBox(site, 0.14, 0.24, 8.15, 6.22, 6.12, -1.2, M.darkSteel)       // East roof side fascia trim
+  addBox(site, 0.14, 1.35, 1.55, 6.22, 4.65, -2.3, M.darkSteel)       // East stairwell window frame
+  addBox(site, 0.16, 1.22, 1.42, 6.22, 4.65, -2.3, M.frostedGlass, false, false)
+  // Warm exterior architectural sconces along East & West sides for crisp side-by-side twilight visibility
+  for (const sz of [1.8, -3.2]) {
+    addBox(site, 0.14, 0.34, 0.14, 6.26, 2.15, sz, M.darkSteel)
+    const eastGlow = addBox(site, 0.12, 0.22, 0.1, 6.3, 2.15, sz, porchGlowMat, false, false)
+    eastGlow.castShadow = false
+  }
+  const eastSideLight = new THREE.PointLight(0xffcb7d, 1.25, 11, 1.5)
+  eastSideLight.position.set(7.4, 2.8, -0.8)
+  site.add(eastSideLight)
+  porchLights.push(eastSideLight)
+
   addBox(site, 0.22, 2.5, 10.2, -6.45, 1.25, -0.3, M.concrete)
+  // West perimeter coping cap & side architectural sconces illuminating the Dirty Kitchen & West elevation
+  addBox(site, 0.3, 0.1, 10.3, -6.45, 2.54, -0.3, M.darkSteel)
+  for (const sz of [2.2, -2.4]) {
+    addBox(site, 0.14, 0.34, 0.14, -6.58, 2.05, sz, M.darkSteel)
+    const westGlow = addBox(site, 0.12, 0.22, 0.1, -6.62, 2.05, sz, porchGlowMat, false, false)
+    westGlow.castShadow = false
+  }
+  const westSideLight = new THREE.PointLight(0xffcb7d, 1.35, 11.5, 1.5)
+  westSideLight.position.set(-7.4, 3.2, -0.6)
+  site.add(westSideLight)
+  porchLights.push(westSideLight)
+
+  // Rear (North) hillside garden uplight so the back elevation and lower walk-in closet level read clearly
+  const rearGardenLight = new THREE.PointLight(0xffcc80, 1.25, 12, 1.5)
+  rearGardenLight.position.set(0.5, 2.2, -7.2)
+  site.add(rearGardenLight)
+  porchLights.push(rearGardenLight)
+
   // Utility pole on front-right street corner (matches exterior-main.jpg!)
   addCyl(site, 0.13, 0.18, 8.2, 6.6, 4.0, 5.1, M.concrete, 10)
 
-  // Lush Davao tropical trees framing the widened landscaped estate (clear of front sightlines!)
-  trees.push(addTree(site, -10.2, -0.15, 2.2, 1.35, M))
-  trees.push(addTree(site, -15.4, -0.15, 3.4, 1.5, M))
-  trees.push(addTree(site, -10.0, -0.15, -3.6, 1.4, M))
-  trees.push(addTree(site, -16.8, -0.15, -2.2, 1.6, M))
-  trees.push(addTree(site, -12.5, -2.65, -12.2, 1.7, M))
-  trees.push(addTree(site, -5.8, -2.65, -10.5, 1.55, M))
-  trees.push(addTree(site, -0.6, -2.65, -11.4, 1.65, M))
-  trees.push(addTree(site, 4.8, -2.65, -10.4, 1.5, M))
-  trees.push(addTree(site, 11.4, -2.65, -12.0, 1.65, M))
-  trees.push(addTree(site, 10.2, -0.15, -3.4, 1.4, M))
-  trees.push(addTree(site, 15.8, -0.15, -1.8, 1.55, M))
-  trees.push(addTree(site, 10.4, -0.15, 2.0, 1.25, M))
-  trees.push(addTree(site, 16.2, -0.15, 3.6, 1.45, M))
+  // Lush Davao tropical trees framing the widened landscaped estate (pulled clear of side walls for full 360° side-by-side views!)
+  trees.push(addTree(site, -13.2, -0.15, 2.4, 1.3, M))
+  trees.push(addTree(site, -17.4, -0.15, 3.4, 1.45, M))
+  trees.push(addTree(site, -13.4, -0.15, -3.8, 1.35, M))
+  trees.push(addTree(site, -18.2, -0.15, -2.2, 1.55, M))
+  trees.push(addTree(site, -13.8, -2.65, -13.2, 1.65, M))
+  trees.push(addTree(site, -6.4, -2.65, -12.6, 1.45, M))
+  trees.push(addTree(site, -0.4, -2.65, -13.4, 1.55, M))
+  trees.push(addTree(site, 5.4, -2.65, -12.4, 1.45, M))
+  trees.push(addTree(site, 12.6, -2.65, -13.0, 1.6, M))
+  trees.push(addTree(site, 13.0, -0.15, -3.6, 1.35, M))
+  trees.push(addTree(site, 17.6, -0.15, -1.8, 1.5, M))
+  trees.push(addTree(site, 13.2, -0.15, 2.2, 1.2, M))
+  trees.push(addTree(site, 17.8, -0.15, 3.6, 1.4, M))
   // Low flanking garden hedges along the expanded front estate boundary
   for (let i = 0; i < 8; i++) {
     const lx = -14.2 + i * 0.92
@@ -874,6 +912,14 @@ export function buildExpeditoHouse(): BuiltHouse {
   addBox(canopyGroup, 0.1, 0.14, 8.2, 2.35, 0, 0, M.darkSteel)
   balcony.add(canopyGroup)
 
+  // Warm 2F Balcony canopy pendant & soft terrace glow so the left upper level reads crisply in Full House mode
+  const balconyBulb = addCyl(balcony, 0.14, 0.14, 0.08, -3.4, 5.88, -0.8, porchGlowMat, 14)
+  balconyBulb.castShadow = false
+  const balconyLight = new THREE.PointLight(0xffcb7d, 1.5, 10, 1.5)
+  balconyLight.position.set(-3.4, 5.55, -0.8)
+  balcony.add(balconyLight)
+  porchLights.push(balconyLight)
+
   // Balcony Furniture (Outdoor dark media console, blue modern accent chairs, black bistro chair, wooden recliner)
   addBox(balcony, 0.45, 0.56, 1.35, -1.62, 4.06, -1.9, M.darkSteel)
   addBox(balcony, 0.06, 0.62, 0.96, -1.56, 4.65, -1.9, M.darkSteel) // outdoor TV
@@ -923,7 +969,14 @@ export function buildExpeditoHouse(): BuiltHouse {
   // Main 2F upper sloped roof over 2F Gallery + 2F Loft Studio + 2F Bath
   const mainRoof = addBox(roof, 7.8, 0.24, 8.2, 2.4, 6.18, -1.2, M.roofDark)
   mainRoof.rotation.x = -0.05
+  // Crisp light vented architectural soffit underside matching exterior-main.jpg
+  const mainSoffit = addBox(roof, 7.65, 0.05, 8.05, 2.4, 6.03, -1.2, M.soffitLight, false, true)
+  mainSoffit.rotation.x = -0.05
   addBox(roof, 7.9, 0.28, 0.18, 2.4, 6.32, 2.85, M.darkSteel) // front roof fascia
+  addBox(roof, 7.9, 0.24, 0.16, 2.4, 5.95, -5.3, M.darkSteel) // rear roof fascia
+  // Front porch timber columns matching exterior-main.jpg
+  addBox(ground, 0.18, 2.85, 0.18, 1.7, 1.44, 4.72, M.mahogany)
+  addBox(ground, 0.18, 2.85, 0.18, 5.95, 1.44, 4.72, M.mahogany)
 
   // =========================================================================
   // 7. SMOOTH FLOOR-SLICING LIFT/FADE & AMBIENT ANIMATION CONTROLLERS
@@ -1136,10 +1189,12 @@ export function buildExpeditoHouse(): BuiltHouse {
       m.emissiveIntensity = 0.12 + 2.2 * emissiveBoost * lampOn
     }
 
-    // Porch lights (warm 3000K welcoming glow)
+    // Porch, balcony & exterior side lights (warm 3000K welcoming glow)
     const porchOn = 1 - weights.porch
     for (const l of porchLights) {
-      l.intensity = 1.8 * twilightBoost * porchOn * groundAlpha
+      const lk = lightLevelMap.get(l)
+      const lvlAlpha = lk ? sliceLevels[lk].alpha : groundAlpha
+      l.intensity = 1.65 * twilightBoost * porchOn * lvlAlpha
     }
     for (const m of porchGlowClones) {
       m.emissive.setHex(0xffbe5c)
@@ -1168,6 +1223,29 @@ export function buildExpeditoHouse(): BuiltHouse {
 
   applyCutaway('cutaway', true)
 
+  const dispose = () => {
+    const geometries = new Set<THREE.BufferGeometry>()
+    const materials = new Set<THREE.Material>()
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh
+      if (!mesh.isMesh) return
+      if (mesh.geometry) geometries.add(mesh.geometry)
+      if (Array.isArray(mesh.material)) {
+        mesh.material.forEach((m) => materials.add(m))
+      } else if (mesh.material) {
+        materials.add(mesh.material)
+      }
+    })
+    geometries.forEach((g) => g.dispose())
+    materials.forEach((m) => m.dispose())
+    livingLampBulb.dispose()
+    porchGlowMat.dispose()
+    ceilingWarmGlow.dispose()
+    ceilingCoolGlow.dispose()
+    blueCoveMat.dispose()
+    M.dispose()
+  }
+
   return {
     root,
     levels: { lower, ground, upper, balcony, roof, site },
@@ -1189,5 +1267,6 @@ export function buildExpeditoHouse(): BuiltHouse {
     materials: M,
     applyCutaway,
     updateAnimation,
+    dispose,
   }
 }

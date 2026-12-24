@@ -1,16 +1,22 @@
 import * as THREE from 'three'
 
-function makeCanvas(w: number, h: number, draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void) {
+function makeCanvas(
+  w: number,
+  h: number,
+  draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
+  registry?: THREE.Texture[],
+) {
   const c = document.createElement('canvas')
   c.width = w
   c.height = h
-  const ctx = c.getContext('2d')!
-  draw(ctx, w, h)
+  const ctx = c.getContext('2d')
+  if (ctx) draw(ctx, w, h)
   const tex = new THREE.CanvasTexture(c)
   tex.colorSpace = THREE.SRGBColorSpace
   tex.wrapS = THREE.RepeatWrapping
   tex.wrapT = THREE.RepeatWrapping
   tex.anisotropy = 4
+  registry?.push(tex)
   return tex
 }
 
@@ -65,11 +71,17 @@ export interface HouseMaterials {
   foliage: THREE.MeshStandardMaterial
   foliageDark: THREE.MeshStandardMaterial
   bark: THREE.MeshStandardMaterial
+  soffitLight: THREE.MeshStandardMaterial
+  dispose: () => void
 }
 
 export function createHouseMaterials(): HouseMaterials {
+  const createdTextures: THREE.Texture[] = []
+  const mk = (w: number, h: number, draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void) =>
+    makeCanvas(w, h, draw, createdTextures)
+
   // Light oak wood-plank flooring (Living, Dining, Master, 2F Gallery, 2F Loft, 2F Balcony, Lower Closet)
-  const oakTex = makeCanvas(512, 512, (ctx, w, h) => {
+  const oakTex = mk(512, 512, (ctx, w, h) => {
     ctx.fillStyle = '#d9c2a3'
     ctx.fillRect(0, 0, w, h)
     const rows = 8
@@ -97,7 +109,7 @@ export function createHouseMaterials(): HouseMaterials {
   oakTex.repeat.set(3, 3)
 
   // Warm terracotta porch square tiles
-  const terraTex = makeCanvas(256, 256, (ctx, w, h) => {
+  const terraTex = mk(256, 256, (ctx, w, h) => {
     ctx.fillStyle = '#b9836a'
     ctx.fillRect(0, 0, w, h)
     const n = 4
@@ -113,7 +125,7 @@ export function createHouseMaterials(): HouseMaterials {
   terraTex.repeat.set(4, 2)
 
   // Stone mosaic carport tiles
-  const mosaicTex = makeCanvas(256, 256, (ctx, w, h) => {
+  const mosaicTex = mk(256, 256, (ctx, w, h) => {
     ctx.fillStyle = '#c8c4bc'
     ctx.fillRect(0, 0, w, h)
     const palette = ['#9b8d7e', '#b5a898', '#7d8a80', '#c9b7a2', '#8e7765', '#aba59a']
@@ -141,7 +153,7 @@ export function createHouseMaterials(): HouseMaterials {
   mosaicTex.repeat.set(3, 2)
 
   // Patterned grey-beige stone-brick tile wall (Living Room West wall & Front Door surround)
-  const stoneTex = makeCanvas(256, 256, (ctx, w, h) => {
+  const stoneTex = mk(256, 256, (ctx, w, h) => {
     ctx.fillStyle = '#8b8276'
     ctx.fillRect(0, 0, w, h)
     const cols = 4
@@ -160,7 +172,7 @@ export function createHouseMaterials(): HouseMaterials {
   stoneTex.repeat.set(3, 2)
 
   // Textured warm brown wood-tile accent wall (Living Room North wall outside Master door)
-  const woodTileTex = makeCanvas(256, 256, (ctx, w, h) => {
+  const woodTileTex = mk(256, 256, (ctx, w, h) => {
     ctx.fillStyle = '#5c3c24'
     ctx.fillRect(0, 0, w, h)
     const tones = ['#7d5434', '#634026', '#8f623e', '#52341f', '#9c6e49']
@@ -176,7 +188,7 @@ export function createHouseMaterials(): HouseMaterials {
   woodTileTex.repeat.set(3, 2)
 
   // Vertical wood slats (Foyer, Fence, Fluted Breakfast Bar, Headboard)
-  const slatTex = makeCanvas(256, 256, (ctx, w, h) => {
+  const slatTex = mk(256, 256, (ctx, w, h) => {
     ctx.fillStyle = '#754b2c'
     ctx.fillRect(0, 0, w, h)
     const n = 16
@@ -190,7 +202,7 @@ export function createHouseMaterials(): HouseMaterials {
   slatTex.repeat.set(2, 1)
 
   // 3D geometric chevron/cube tiles (Master Bath Shower)
-  const tile3DTex = makeCanvas(256, 256, (ctx, w, h) => {
+  const tile3DTex = mk(256, 256, (ctx, w, h) => {
     ctx.fillStyle = '#d8d2c9'
     ctx.fillRect(0, 0, w, h)
     const step = 32
@@ -226,7 +238,7 @@ export function createHouseMaterials(): HouseMaterials {
   tile3DTex.repeat.set(3, 3)
 
   // Beige 2F bathroom tile
-  const beigeTileTex = makeCanvas(256, 256, (ctx, w, h) => {
+  const beigeTileTex = mk(256, 256, (ctx, w, h) => {
     ctx.fillStyle = '#b9a690'
     ctx.fillRect(0, 0, w, h)
     const s = 64
@@ -240,7 +252,7 @@ export function createHouseMaterials(): HouseMaterials {
   beigeTileTex.repeat.set(3, 3)
 
   // White veined marble (Living Room TV wall)
-  const marbleTex = makeCanvas(256, 256, (ctx, w, h) => {
+  const marbleTex = mk(256, 256, (ctx, w, h) => {
     ctx.fillStyle = '#f2f1ee'
     ctx.fillRect(0, 0, w, h)
     ctx.strokeStyle = 'rgba(130, 128, 122, 0.25)'
@@ -254,7 +266,7 @@ export function createHouseMaterials(): HouseMaterials {
   })
 
   // Speckled granite (Breakfast bar & kitchen counter)
-  const graniteTex = makeCanvas(256, 256, (ctx, w, h) => {
+  const graniteTex = mk(256, 256, (ctx, w, h) => {
     ctx.fillStyle = '#cfc9bf'
     ctx.fillRect(0, 0, w, h)
     const dots = ['#57524c', '#8f877d', '#ebe7df', '#3b3733', '#a69a8b']
@@ -266,7 +278,7 @@ export function createHouseMaterials(): HouseMaterials {
   graniteTex.repeat.set(2, 2)
 
   // Grooved concrete driveway ramp
-  const drivewayTex = makeCanvas(256, 256, (ctx, w, h) => {
+  const drivewayTex = mk(256, 256, (ctx, w, h) => {
     ctx.fillStyle = '#c8c3b8'
     ctx.fillRect(0, 0, w, h)
     for (let y = 0; y < h; y += 16) {
@@ -277,7 +289,7 @@ export function createHouseMaterials(): HouseMaterials {
   drivewayTex.repeat.set(2, 2)
 
   // Intricate carved wood frieze valance
-  const friezeTex = makeCanvas(512, 128, (ctx, w, h) => {
+  const friezeTex = mk(512, 128, (ctx, w, h) => {
     ctx.fillStyle = '#3a2214'
     ctx.fillRect(0, 0, w, h)
     ctx.strokeStyle = '#9c6c42'
@@ -294,7 +306,7 @@ export function createHouseMaterials(): HouseMaterials {
   })
 
   // Corrugated burgundy balcony wall & metal roof
-  const burgTex = makeCanvas(128, 128, (ctx, w, h) => {
+  const burgTex = mk(128, 128, (ctx, w, h) => {
     ctx.fillStyle = '#5a2622'
     ctx.fillRect(0, 0, w, h)
     for (let x = 0; x < w; x += 8) {
@@ -304,7 +316,7 @@ export function createHouseMaterials(): HouseMaterials {
   })
   burgTex.repeat.set(6, 2)
 
-  const corrRoofTex = makeCanvas(128, 128, (ctx, w, h) => {
+  const corrRoofTex = mk(128, 128, (ctx, w, h) => {
     ctx.fillStyle = '#475666'
     ctx.fillRect(0, 0, w, h)
     for (let x = 0; x < w; x += 10) {
@@ -315,7 +327,7 @@ export function createHouseMaterials(): HouseMaterials {
   corrRoofTex.repeat.set(8, 2)
 
   // Abstract art paintings seen in videos
-  const artColorfulTex = makeCanvas(128, 192, (ctx, w, h) => {
+  const artColorfulTex = mk(128, 192, (ctx, w, h) => {
     ctx.fillStyle = '#1e2a4a'
     ctx.fillRect(0, 0, w, h)
     const cols = ['#ff3b7f', '#32d7ff', '#ffd12a', '#9b4dff', '#ff6e27']
@@ -329,7 +341,7 @@ export function createHouseMaterials(): HouseMaterials {
     }
   })
 
-  const artMonoTex = makeCanvas(192, 128, (ctx, w, h) => {
+  const artMonoTex = mk(192, 128, (ctx, w, h) => {
     ctx.fillStyle = '#e9e9e9'
     ctx.fillRect(0, 0, w, h)
     for (let i = 0; i < 24; i++) {
@@ -338,7 +350,7 @@ export function createHouseMaterials(): HouseMaterials {
     }
   })
 
-  const artFloralTex = makeCanvas(128, 192, (ctx, w, h) => {
+  const artFloralTex = mk(128, 192, (ctx, w, h) => {
     ctx.fillStyle = '#d9b57e'
     ctx.fillRect(0, 0, w, h)
     const centers = [[46, 56], [84, 118], [52, 152]]
@@ -357,7 +369,7 @@ export function createHouseMaterials(): HouseMaterials {
     }
   })
 
-  const artNeonTex = makeCanvas(128, 192, (ctx, w, h) => {
+  const artNeonTex = mk(128, 192, (ctx, w, h) => {
     ctx.fillStyle = '#201538'
     ctx.fillRect(0, 0, w, h)
     const cols = ['#84ff33', '#b84dff', '#33e0ff', '#ffeb3b']
@@ -463,5 +475,9 @@ export function createHouseMaterials(): HouseMaterials {
     foliage: new THREE.MeshStandardMaterial({ color: 0x3e6b35, roughness: 0.88 }),
     foliageDark: new THREE.MeshStandardMaterial({ color: 0x2c5228, roughness: 0.9 }),
     bark: new THREE.MeshStandardMaterial({ color: 0x5c4636, roughness: 0.92 }),
+    soffitLight: new THREE.MeshStandardMaterial({ color: 0xd8dce0, roughness: 0.72, metalness: 0.06 }),
+    dispose: () => {
+      createdTextures.forEach((tex) => tex.dispose())
+    },
   }
 }
