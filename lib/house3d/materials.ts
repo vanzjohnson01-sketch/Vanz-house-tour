@@ -422,9 +422,9 @@ export function createHouseMaterials(): HouseMaterials {
       side: THREE.DoubleSide,
     }),
     sheerShade: new THREE.MeshStandardMaterial({
-      color: 0xf4f1e8,
+      color: 0xf4ece0,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.36,
       roughness: 0.85,
       side: THREE.DoubleSide,
     }),
@@ -442,10 +442,10 @@ export function createHouseMaterials(): HouseMaterials {
     artFloral: new THREE.MeshStandardMaterial({ map: artFloralTex, roughness: 0.65 }),
     artNeon: new THREE.MeshStandardMaterial({ map: artNeonTex, roughness: 0.5 }),
     warmGlow: new THREE.MeshStandardMaterial({
-      color: 0xfff3d6,
-      emissive: 0xffd28c,
-      emissiveIntensity: 1.6,
-      roughness: 0.2,
+      color: 0xffe9bf,
+      emissive: 0xffbe5c,
+      emissiveIntensity: 1.8,
+      roughness: 0.18,
     }),
     coolGlow: new THREE.MeshStandardMaterial({
       color: 0xf4f8ff,

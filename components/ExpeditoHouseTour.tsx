@@ -18,6 +18,7 @@ import GoogleEarthZoom, { EarthAnimMode } from './GoogleEarthZoom'
 import './tour.css'
 
 type WalkVisualMode = '3d' | 'media'
+type SlideDirection = 'next' | 'prev' | 'fade'
 
 const CUTAWAY_OPTIONS: { id: FloorLevel; label: string }[] = [
   { id: 'cutaway', label: 'Roof off' },
@@ -50,6 +51,7 @@ export default function ExpeditoHouseTour() {
   const [clipProgress, setClipProgress] = useState(0)
   const [clipTimeText, setClipTimeText] = useState('0:00')
   const [guideOpen, setGuideOpen] = useState(false)
+  const [infoOpen, setInfoOpen] = useState(true)
   const [openPinId, setOpenPinId] = useState<string | null>(null)
   const [visitedRooms, setVisitedRooms] = useState<number[]>([])
   const [savedSpots, setSavedSpots] = useState<string[]>([])
@@ -57,6 +59,7 @@ export default function ExpeditoHouseTour() {
   const [statusMsg, setStatusMsg] = useState(
     '37 real photos & 18 walkthrough clips + full 3-level interactive 3D house model',
   )
+  // curtains = true -> Twilight & Sun Shading active (warm 3000K architectural glow)
   const [switches, setSwitches] = useState<Record<SwitchId, boolean>>({
     lights: true,
     lamp: true,
@@ -71,6 +74,13 @@ export default function ExpeditoHouseTour() {
   >({})
   const [lookHeadingDeg, setLookHeadingDeg] = useState(0)
 
+  // Smooth Gallery Crossfade & Directional Slide State
+  const [slideDir, setSlideDir] = useState<SlideDirection>('fade')
+  const [slideNonce, setSlideNonce] = useState(0)
+  const [prevSlide, setPrevSlide] = useState<{ kind: 'img' | 'video'; src: string } | null>(null)
+  const prevSlideTimerRef = useRef<number | null>(null)
+  const currentMediaSrcRef = useRef<{ kind: 'img' | 'video'; src: string } | null>(null)
+
   const mountRef = useRef<HTMLDivElement | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const folderInputRef = useRef<HTMLInputElement | null>(null)
@@ -80,7 +90,7 @@ export default function ExpeditoHouseTour() {
   const controlsRef = useRef<OrbitControls | null>(null)
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
 
-  // Camera flight target ref (for silky 60fps drone swoops & room-to-room 3D glides)
+  // Camera flight target ref (silky quintic eased camera glides with subtle arc)
   const flightRef = useRef<{
     active: boolean
     elapsed: number
@@ -91,6 +101,7 @@ export default function ExpeditoHouseTour() {
     toTarget: THREE.Vector3
     fromFov: number
     toFov: number
+    arcHeight: number
   } | null>(null)
 
   const switchesRef = useRef(switches)
@@ -103,6 +114,8 @@ export default function ExpeditoHouseTour() {
     curtains: 0,
     door: 0,
   })
+
+  const twilightRef = useRef(1) // 1 = Twilight, 0 = Studio Daylight
 
   const activeNodeRef = useRef(activeNodeId)
   activeNodeRef.current = activeNodeId
@@ -117,7 +130,7 @@ export default function ExpeditoHouseTour() {
 
   const isWalk = activeNodeId >= 2
   const showRealMedia = isWalk && walkMode === 'media'
-  const isWalkDarkUI = showRealMedia
+  const viewModeKey = earthMode !== 'hidden' ? 'earth' : activeNodeId === 0 ? 'plan' : activeNodeId === 1 ? '3d' : 'walk'
 
   const activeAngleIdx = angleByNode[activeNodeId] || 0
   const currentAngle = activeNode.angles[activeAngleIdx] || activeNode.angles[0]
@@ -126,56 +139,116 @@ export default function ExpeditoHouseTour() {
       ? activeNode.clips[activeClipIdx]
       : null
 
+  // Keep ref to current media source for seamless crossfades
+  const activeMediaDescriptor = useMemo(() => {
+    if (!showRealMedia) return null
+    if (currentClip) return { kind: 'video' as const, src: currentClip.src }
+    if (currentAngle) return { kind: 'img' as const, src: currentAngle.src }
+    return null
+  }, [showRealMedia, currentClip, currentAngle])
+
+  const triggerSlideTransition = useCallback((dir: SlideDirection) => {
+    const outgoing = currentMediaSrcRef.current
+    if (outgoing) {
+      setPrevSlide(outgoing)
+      if (prevSlideTimerRef.current) window.clearTimeout(prevSlideTimerRef.current)
+      prevSlideTimerRef.current = window.setTimeout(() => {
+        setPrevSlide(null)
+      }, 480)
+    }
+    setSlideDir(dir)
+    setSlideNonce((n) => n + 1)
+  }, [])
+
+  useEffect(() => {
+    currentMediaSrcRef.current = activeMediaDescriptor
+  }, [activeMediaDescriptor])
+
+  useEffect(() => {
+    return () => {
+      if (prevSlideTimerRef.current) window.clearTimeout(prevSlideTimerRef.current)
+    }
+  }, [])
+
   const startCameraFlight = useCallback(
     (
       toPos: [number, number, number],
       toTarget: [number, number, number],
       toFov = 46,
-      duration = 1.25,
+      duration = 1.15,
     ) => {
       const cam = cameraRef.current
       const ctrl = controlsRef.current
       if (!cam || !ctrl) return
+      const targetPos = new THREE.Vector3(...toPos)
+      const dist = cam.position.distanceTo(targetPos)
+      // Gentle cinematic arc lift on wider moves; flat glide on short interior moves
+      const arcHeight = Math.min(2.2, Math.max(0, (dist - 3.5) * 0.11))
       flightRef.current = {
         active: true,
         elapsed: 0,
         duration,
         fromPos: cam.position.clone(),
-        toPos: new THREE.Vector3(...toPos),
+        toPos: targetPos,
         fromTarget: ctrl.target.clone(),
         toTarget: new THREE.Vector3(...toTarget),
         fromFov: cam.fov,
         toFov,
+        arcHeight,
       }
     },
     [],
   )
 
+  const handleAlignNorth = useCallback(() => {
+    const cam = cameraRef.current
+    const ctrl = controlsRef.current
+    if (!cam || !ctrl) return
+    setInfoOpen(false)
+    const offset = cam.position.clone().sub(ctrl.target)
+    const horizDist = Math.max(0.5, Math.hypot(offset.x, offset.z))
+    const newPos: [number, number, number] = [
+      ctrl.target.x,
+      cam.position.y,
+      ctrl.target.z + horizDist,
+    ]
+    startCameraFlight(
+      newPos,
+      [ctrl.target.x, ctrl.target.y, ctrl.target.z],
+      cam.fov,
+      0.85,
+    )
+  }, [startCameraFlight])
+
   const applyFloorCutaway = useCallback(
     (level: FloorLevel, adjustCamera = false) => {
+      setInfoOpen(false)
       setCutaway(level)
       houseRef.current?.applyCutaway(level)
       if (!adjustCamera) return
       if (activeNodeRef.current === 0) {
         const yMap: Record<FloorLevel, number> = {
-          all: 23,
-          cutaway: 22,
-          upper: 20,
-          ground: 21,
-          lower: 14,
+          all: 23.5,
+          cutaway: 22.0,
+          upper: 19.5,
+          ground: 20.5,
+          lower: 13.5,
         }
         const target: [number, number, number] =
           level === 'lower' ? [-2.9, -1.4, -3.2] : [0, level === 'upper' ? 3.8 : 0.5, 0]
-        startCameraFlight([target[0], yMap[level], target[2] + 0.02], target, 38, 0.85)
+        startCameraFlight([target[0], yMap[level], target[2] + 0.02], target, 38, 0.9)
       } else if (activeNodeRef.current === 1) {
         if (level === 'lower') {
-          startCameraFlight([3.8, 3.2, 4.2], [-2.9, -1.4, -3.2], 42, 0.95)
+          startCameraFlight([3.8, 3.2, 4.2], [-2.9, -1.4, -3.2], 42, 1.05)
         } else if (level === 'upper') {
-          startCameraFlight([11.5, 10.8, 12.2], [-0.4, 4.2, -1.2], 40, 0.95)
+          startCameraFlight([11.4, 10.8, 12.0], [-0.4, 4.3, -1.2], 40, 1.0)
         } else if (level === 'ground') {
-          startCameraFlight([11.8, 10.6, 13.0], [-0.2, 1.0, 0.2], 40, 0.95)
+          startCameraFlight([11.6, 10.2, 12.8], [-0.2, 1.0, 0.2], 40, 1.0)
+        } else if (level === 'all') {
+          startCameraFlight([14.0, 10.6, 16.0], [-0.2, 2.2, 0.2], 40, 1.05)
         } else {
-          startCameraFlight([12.5, 11.2, 14.5], [-0.2, 1.8, 0.2], 40, 0.95)
+          // cutaway ('Roof off')
+          startCameraFlight([12.0, 11.8, 13.8], [-0.2, 1.8, 0.2], 40, 1.0)
         }
       }
     },
@@ -185,15 +258,23 @@ export default function ExpeditoHouseTour() {
   const goToNode = useCallback(
     (
       targetId: number,
-      opts?: { angleId?: string; forceMedia?: boolean; duration?: number },
+      opts?: { angleId?: string; forceMedia?: boolean; duration?: number; dir?: SlideDirection },
     ) => {
       const target = nodes.find((n) => n.id === targetId)
       if (!target) return
 
+      setInfoOpen(false)
       setOpenPinId(null)
       setActiveClipIdx(null)
       setClipPlaying(false)
       setMediaPan({ x: 0, y: 0 })
+
+      const inferredDir: SlideDirection =
+        opts?.dir ?? (targetId > activeNodeRef.current ? 'next' : targetId < activeNodeRef.current ? 'prev' : 'fade')
+      if (walkModeRef.current === 'media' || opts?.forceMedia) {
+        triggerSlideTransition(inferredDir)
+      }
+
       setActiveNodeId(targetId)
 
       if (targetId >= 2) {
@@ -240,28 +321,125 @@ export default function ExpeditoHouseTour() {
         target.camera3d.pos,
         target.camera3d.target,
         target.camera3d.fov || 48,
-        opts?.duration ?? (targetId < 2 ? 0.95 : 1.05),
+        opts?.duration ?? (targetId < 2 ? 1.0 : 1.15),
       )
     },
-    [nodes, startCameraFlight],
+    [nodes, startCameraFlight, triggerSlideTransition],
   )
 
-  // Initialize Three.js WebGL 3D Architectural Engine
+  const stepGallerySlide = useCallback(
+    (delta: number) => {
+      const dir: SlideDirection = delta >= 0 ? 'next' : 'prev'
+      if (activeClipIdx !== null && activeNode.clips.length > 0) {
+        const nextIdx = (activeClipIdx + delta + activeNode.clips.length) % activeNode.clips.length
+        triggerSlideTransition(dir)
+        setActiveClipIdx(nextIdx)
+        setClipPlaying(true)
+        setMediaPan({ x: 0, y: 0 })
+        setTimeout(() => {
+          const v = videoRef.current
+          if (v) {
+            v.currentTime = 0
+            v.play().catch(() => {})
+          }
+        }, 40)
+        return
+      }
+      if (activeNode.angles.length > 1) {
+        const nextIdx = (activeAngleIdx + delta + activeNode.angles.length) % activeNode.angles.length
+        triggerSlideTransition(dir)
+        setAngleByNode((prev) => ({ ...prev, [activeNodeId]: nextIdx }))
+        setWalkMode('media')
+        setMediaPan({ x: 0, y: 0 })
+      }
+    },
+    [activeClipIdx, activeNode, activeAngleIdx, activeNodeId, triggerSlideTransition],
+  )
+
+  const selectAngle = useCallback(
+    (idx: number) => {
+      if (idx === activeAngleIdx && activeClipIdx === null && walkMode === 'media') return
+      const dir: SlideDirection = idx > activeAngleIdx ? 'next' : idx < activeAngleIdx ? 'prev' : 'fade'
+      triggerSlideTransition(dir)
+      setActiveClipIdx(null)
+      setClipPlaying(false)
+      setAngleByNode((prev) => ({ ...prev, [activeNodeId]: idx }))
+      setWalkMode('media')
+      setMediaPan({ x: 0, y: 0 })
+    },
+    [activeAngleIdx, activeClipIdx, activeNodeId, walkMode, triggerSlideTransition],
+  )
+
+  // Initialize Three.js WebGL 3D Architectural Engine (Warm Architectural Studio)
   useEffect(() => {
     const container = mountRef.current
     if (!container) return
 
     const scene = new THREE.Scene()
-    scene.background = new THREE.Color('#DFE1E6')
-    scene.fog = new THREE.Fog('#DFE1E6', 34, 72)
+    const fogDayColor = new THREE.Color('#1B2028')
+    const fogTwilightColor = new THREE.Color('#14171E')
+    scene.background = new THREE.Color('#16191E')
+    const sceneFog = new THREE.Fog('#16191E', 34, 78)
+    scene.fog = sceneFog
+
+    // Rich Warm Architectural Studio Backdrop Dome (#16191E to #242933 with subtle twilight horizon warmth)
+    const skyUniforms = {
+      uTopDay: { value: new THREE.Color('#16191E') },
+      uMidDay: { value: new THREE.Color('#242933') },
+      uBotDay: { value: new THREE.Color('#1A1E25') },
+      uTopNight: { value: new THREE.Color('#101319') },
+      uMidNight: { value: new THREE.Color('#1D222D') },
+      uHorizonWarm: { value: new THREE.Color('#2A2320') },
+      uTwilight: { value: twilightRef.current },
+    }
+    const skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(95, 32, 24),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+        uniforms: skyUniforms,
+        vertexShader: `
+          varying vec3 vWorldPos;
+          void main() {
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldPos = wp.xyz;
+            gl_Position = projectionMatrix * viewMatrix * wp;
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uTopDay;
+          uniform vec3 uMidDay;
+          uniform vec3 uBotDay;
+          uniform vec3 uTopNight;
+          uniform vec3 uMidNight;
+          uniform vec3 uHorizonWarm;
+          uniform float uTwilight;
+          varying vec3 vWorldPos;
+          void main() {
+            vec3 dir = normalize(vWorldPos);
+            float h = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
+            float horizonBand = exp(-pow((dir.y - 0.04) * 3.8, 2.0));
+            vec3 dayCol = mix(uBotDay, uMidDay, smoothstep(0.15, 0.52, h));
+            dayCol = mix(dayCol, uTopDay, smoothstep(0.52, 0.92, h));
+            vec3 nightCol = mix(uTopNight, uMidNight, smoothstep(0.18, 0.52, h));
+            nightCol = mix(nightCol, uTopNight, smoothstep(0.52, 0.9, h));
+            nightCol = mix(nightCol, uHorizonWarm, horizonBand * 0.48);
+            vec3 col = mix(dayCol, nightCol, uTwilight);
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }),
+    )
+    scene.add(skyDome)
 
     const camera = new THREE.PerspectiveCamera(
       40,
       container.clientWidth / Math.max(1, container.clientHeight),
       0.1,
-      140,
+      180,
     )
-    // Start high above for the Google Earth / drone-drop entry push-in!
+    // Start high above for the Google Earth / drone-drop entry push-in
     camera.position.set(22, 24, 28)
     cameraRef.current = camera
 
@@ -274,14 +452,17 @@ export default function ExpeditoHouseTour() {
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = THREE.PCFShadowMap
     renderer.toneMapping = THREE.ACESFilmicToneMapping
-    renderer.toneMappingExposure = 1.08
+    renderer.toneMappingExposure = 1.12
     container.innerHTML = ''
     container.appendChild(renderer.domElement)
     rendererRef.current = renderer
 
     const controls = new OrbitControls(camera, renderer.domElement)
     controls.enableDamping = true
-    controls.dampingFactor = 0.075
+    controls.dampingFactor = 0.055
+    controls.rotateSpeed = 0.78
+    controls.zoomSpeed = 0.85
+    controls.panSpeed = 0.75
     controls.maxPolarAngle = Math.PI * 0.495
     controls.minDistance = 1.4
     controls.maxDistance = 36
@@ -292,18 +473,33 @@ export default function ExpeditoHouseTour() {
     controls.addEventListener('start', () => {
       flightRef.current = null
       setDraggingCanvas(true)
+      setInfoOpen(false)
       setInteractCount((c) => c + 1)
     })
     controls.addEventListener('end', () => {
       setDraggingCanvas(false)
     })
 
-    // Studio & Davao Tropical Daylight Rig
-    const hemi = new THREE.HemisphereLight(0xf6f8ff, 0x8e8679, 0.92)
+    // Also collapse intro card immediately if user scrolls to zoom
+    const onCanvasWheel = () => {
+      setInfoOpen(false)
+    }
+    renderer.domElement.addEventListener('wheel', onCanvasWheel, { passive: true })
+
+    // Warm Architectural Studio Day <-> Twilight Lighting Rig
+    const hemiSkyDay = new THREE.Color(0xf4f7ff)
+    const hemiSkyTwilight = new THREE.Color(0x4b6288)
+    const hemiGroundDay = new THREE.Color(0x7d7468)
+    const hemiGroundTwilight = new THREE.Color(0x231d19)
+    const hemi = new THREE.HemisphereLight(hemiSkyTwilight.clone(), hemiGroundTwilight.clone(), 0.45)
     scene.add(hemi)
 
-    const sun = new THREE.DirectionalLight(0xfff4e0, 1.65)
-    sun.position.set(16, 24, 15)
+    const sunDayColor = new THREE.Color(0xfff4e0)
+    const sunTwilightColor = new THREE.Color(0xffae63)
+    const sunDayPos = new THREE.Vector3(16, 24, 15)
+    const sunTwilightPos = new THREE.Vector3(18, 12.5, 14)
+    const sun = new THREE.DirectionalLight(sunTwilightColor.clone(), 0.55)
+    sun.position.copy(sunTwilightPos)
     sun.castShadow = true
     sun.shadow.mapSize.set(2048, 2048)
     sun.shadow.camera.near = 2
@@ -315,13 +511,15 @@ export default function ExpeditoHouseTour() {
     sun.shadow.bias = -0.0005
     scene.add(sun)
 
-    const fill = new THREE.DirectionalLight(0xcde0ff, 0.55)
+    const fillDayColor = new THREE.Color(0xcde0ff)
+    const fillTwilightColor = new THREE.Color(0x5b78a8)
+    const fill = new THREE.DirectionalLight(fillTwilightColor.clone(), 0.28)
     fill.position.set(-14, 12, -12)
     scene.add(fill)
 
     // Build full 3-level Expedito House architectural model
     const built = buildExpeditoHouse()
-    built.applyCutaway('all')
+    built.applyCutaway('all', true)
     scene.add(built.root)
     houseRef.current = built
     setLoadPct(76)
@@ -346,20 +544,47 @@ export default function ExpeditoHouseTour() {
       const w = weightsRef.current
       ;(Object.keys(sw) as SwitchId[]).forEach((k) => {
         const target = sw[k] ? 0 : 1
-        const rate = target > w[k] ? 7 : 9
+        const rate = target > w[k] ? 6.5 : 8.5
         w[k] += (target - w[k]) * Math.min(1, dt * rate)
       })
 
-      // Update live 3D lights, rotating fans, sun shades, and swinging front gate
-      built.updateAnimation(dt, w)
+      // Smooth Day <-> Twilight architectural lighting transition linked to "Sun shading"
+      const targetTwilight = sw.curtains ? 1 : 0
+      twilightRef.current += (targetTwilight - twilightRef.current) * Math.min(1, 1 - Math.exp(-dt * 3.1))
+      const tw = twilightRef.current
 
-      // Smooth camera flight interpolation (bypass OrbitControls clamping during active flight!)
+      skyUniforms.uTwilight.value = tw
+      sceneFog.color.lerpColors(fogDayColor, fogTwilightColor, tw)
+
+      hemi.intensity = 0.94 + (0.34 - 0.94) * tw
+      hemi.color.lerpColors(hemiSkyDay, hemiSkyTwilight, tw)
+      hemi.groundColor.lerpColors(hemiGroundDay, hemiGroundTwilight, tw)
+
+      sun.intensity = 1.66 + (0.44 - 1.66) * tw
+      sun.color.lerpColors(sunDayColor, sunTwilightColor, tw)
+      sun.position.lerpVectors(sunDayPos, sunTwilightPos, tw)
+
+      fill.intensity = 0.56 + (0.24 - 0.56) * tw
+      fill.color.lerpColors(fillDayColor, fillTwilightColor, tw)
+
+      renderer.toneMappingExposure = 1.04 + 0.14 * tw
+
+      // Update live 3D lights, floor slicing lift/fade, fans, breeze trees, sun shades, and gate
+      built.updateAnimation(dt, w, tw)
+
+      // Smooth quintic eased camera flight interpolation with subtle arc
       const fl = flightRef.current
       if (fl && fl.active) {
         fl.elapsed += dt
         const raw = Math.min(1, fl.elapsed / fl.duration)
-        const ease = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2
+        const ease =
+          raw < 0.5
+            ? 16 * raw * raw * raw * raw * raw
+            : 1 - Math.pow(-2 * raw + 2, 5) / 2
         camera.position.lerpVectors(fl.fromPos, fl.toPos, ease)
+        if (fl.arcHeight > 0.01) {
+          camera.position.y += Math.sin(ease * Math.PI) * fl.arcHeight
+        }
         controls.target.lerpVectors(fl.fromTarget, fl.toTarget, ease)
         camera.fov = fl.fromFov + (fl.toFov - fl.fromFov) * ease
         camera.updateProjectionMatrix()
@@ -375,7 +600,7 @@ export default function ExpeditoHouseTour() {
 
       renderer.render(scene, camera)
 
-      // Project 3D pins to screen coordinates at ~30Hz for crisp floating tags
+      // Project 3D pins to screen coordinates at ~30Hz for crisp floating pins
       pinClock += dt
       if (pinClock >= 0.032) {
         pinClock = 0
@@ -400,7 +625,7 @@ export default function ExpeditoHouseTour() {
             nextPins[pin.id] = {
               x: sx,
               y: sy,
-              visible: inFront && sx > 24 && sx < W - 24 && sy > 60 && sy < H - 70,
+              visible: inFront && sx > 24 && sx < W - 24 && sy > 60 && sy < H - 84,
             }
           }
           setProjectedPins(nextPins)
@@ -423,12 +648,13 @@ export default function ExpeditoHouseTour() {
     return () => {
       cancelAnimationFrame(rafId)
       window.removeEventListener('resize', onResize)
+      renderer.domElement.removeEventListener('wheel', onCanvasWheel)
       controls.dispose()
       renderer.dispose()
     }
   }, [])
 
-  // Keyboard navigation: WASD / Arrows to walk between rooms, Escape to close or return to 3D View
+  // Keyboard navigation: WASD / Arrows to walk rooms or flip photo slides, Escape to close
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!entryDone) {
@@ -452,6 +678,7 @@ export default function ExpeditoHouseTour() {
           return
         }
         if (activeClipIdx !== null) {
+          triggerSlideTransition('fade')
           setActiveClipIdx(null)
           setClipPlaying(false)
           return
@@ -463,20 +690,20 @@ export default function ExpeditoHouseTour() {
       if (k === 'w' || e.key === 'ArrowUp') {
         setInteractCount((c) => c + 1)
         const nextId = activeNodeId < 2 ? 2 : Math.min(9, activeNodeId + 1)
-        goToNode(nextId)
+        goToNode(nextId, { dir: 'next' })
       } else if (k === 's' || e.key === 'ArrowDown') {
         setInteractCount((c) => c + 1)
         const prevId = activeNodeId <= 2 ? 1 : activeNodeId - 1
-        goToNode(prevId)
+        goToNode(prevId, { dir: 'prev' })
       } else if (k === 'a' || e.key === 'ArrowLeft') {
         setInteractCount((c) => c + 1)
-        if (walkMode === 'media') {
-          setMediaPan((p) => ({ ...p, x: Math.min(5, p.x + 2) }))
+        if (showRealMedia) {
+          stepGallerySlide(-1)
         }
       } else if (k === 'd' || e.key === 'ArrowRight') {
         setInteractCount((c) => c + 1)
-        if (walkMode === 'media') {
-          setMediaPan((p) => ({ ...p, x: Math.max(-5, p.x - 2) }))
+        if (showRealMedia) {
+          stepGallerySlide(1)
         }
       }
     }
@@ -487,7 +714,6 @@ export default function ExpeditoHouseTour() {
   const handleAndrewTrigger = () => {
     if (entryDone || entryDiving) return
     setEntryDiving(true)
-    // Launch cinematic Google Maps satellite dive from Philippines -> Davao -> Catalunan Grande -> Expedito House!
     setEarthMode('zoom-in')
     setTimeout(() => {
       setEntryDone(true)
@@ -496,7 +722,6 @@ export default function ExpeditoHouseTour() {
 
   const handleEarthZoomInComplete = useCallback(() => {
     setEarthMode('hidden')
-    // Match aerial rooftop angle then smoothly swoop into the 3-level interactive 3D dollhouse & lift the roof!
     const cam = cameraRef.current
     const ctrl = controlsRef.current
     if (cam && ctrl) {
@@ -504,29 +729,29 @@ export default function ExpeditoHouseTour() {
       ctrl.target.set(-0.2, 1.8, 0.2)
       ctrl.update()
     }
-    houseRef.current?.applyCutaway('all')
+    houseRef.current?.applyCutaway('all', true)
     setCutaway('all')
-    startCameraFlight([12.5, 11.2, 14.5], [-0.2, 1.8, 0.2], 40, 1.35)
+    startCameraFlight([12.0, 11.8, 13.8], [-0.2, 1.8, 0.2], 40, 1.4)
     window.setTimeout(() => {
       setCutaway('cutaway')
       houseRef.current?.applyCutaway('cutaway')
-    }, 580)
+    }, 620)
   }, [startCameraFlight])
 
   const handleTriggerEarthZoomOut = useCallback(() => {
+    setInfoOpen(false)
     setOpenPinId(null)
     setGuideOpen(false)
     setActiveClipIdx(null)
     setClipPlaying(false)
     setWalkMode('3d')
     setActiveNodeId(1)
-    // Put roof back on & pull 3D camera upward before seamlessly handing off to Google Maps zoom-out!
     houseRef.current?.applyCutaway('all')
     setCutaway('all')
-    startCameraFlight([16.5, 19.0, 20.0], [-0.2, 1.8, 0.2], 42, 0.72)
+    startCameraFlight([16.5, 19.0, 20.0], [-0.2, 1.8, 0.2], 42, 0.78)
     window.setTimeout(() => {
       setEarthMode('zoom-out')
-    }, 540)
+    }, 560)
   }, [startCameraFlight])
 
   const toggleSwitch = (id: SwitchId) => {
@@ -541,6 +766,9 @@ export default function ExpeditoHouseTour() {
 
   const playClip = (clipIdx: number) => {
     if (!activeNode.clips[clipIdx]) return
+    const dir: SlideDirection =
+      activeClipIdx === null ? 'fade' : clipIdx > activeClipIdx ? 'next' : 'prev'
+    triggerSlideTransition(dir)
     setWalkMode('media')
     setOpenPinId(null)
     setActiveClipIdx(clipIdx)
@@ -612,7 +840,6 @@ export default function ExpeditoHouseTour() {
   const visiblePins = useMemo(() => {
     return TOUR_PINS.filter((p) => {
       if (p.node !== activeNodeId) return false
-      // In Plan or 3D Model view, filter room tags to match the active cutaway level so labels never overlap!
       if (activeNodeId <= 1) {
         const isUpperPin = p.target === 8 || p.target === 9
         if (cutaway === 'ground') return !isUpperPin
@@ -628,11 +855,14 @@ export default function ExpeditoHouseTour() {
   const minimapRot =
     walkMode === '3d' ? lookHeadingDeg : activeNode.planCoords.heading - mediaPan.x * 12
 
-  const headingBottomU = 136 + 40 * activeNode.switches.length
+  const hasSwitches = activeNode.switches.length > 0
+  const slideTotal = currentClip ? activeNode.clips.length : activeNode.angles.length
+  const slideIndex = currentClip ? (activeClipIdx ?? 0) : activeAngleIdx
+  const slideCaption = currentClip ? currentClip.label : currentAngle?.label || activeNode.name
 
   return (
     <div
-      className={`tour-root ${isWalkDarkUI ? 'is-walk-dark' : ''}`}
+      className={`tour-root ${switches.curtains ? 'is-twilight' : 'is-daylight'} mode-${viewModeKey}`}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault()
@@ -649,7 +879,7 @@ export default function ExpeditoHouseTour() {
         }}
       />
 
-      {/* Layer 1B: Real Photo & HD Walkthrough Video Stage (when Walk -> Real Media is active) */}
+      {/* Layer 1B: Real Photo & HD Walkthrough Video Stage (Smooth Crossfade + Zoom Settle + Directional Slide) */}
       <div
         className={`tour-media-stage ${showRealMedia ? 'visible' : ''} ${
           mediaDragRef.current.active ? 'grabbing' : ''
@@ -676,46 +906,71 @@ export default function ExpeditoHouseTour() {
           if (openPinId) setOpenPinId(null)
         }}
       >
+        {/* Outgoing media layer for seamless crossfade without black blink */}
+        {showRealMedia && prevSlide && (
+          <div className="tour-slide-outgoing" aria-hidden="true">
+            {prevSlide.kind === 'video' ? (
+              <video src={prevSlide.src} className="tour-media-video" muted playsInline />
+            ) : (
+              <img src={prevSlide.src} alt="" className="tour-media-img" />
+            )}
+          </div>
+        )}
+
+        {/* Active incoming slide frame with crossfade + zoom settle + directional slide */}
         {showRealMedia && currentClip ? (
-          <video
-            ref={videoRef}
-            key={currentClip.src}
-            src={currentClip.src}
-            className="tour-media-video"
-            style={{
-              transform: `scale(1.06) translate(${mediaPan.x}%, ${mediaPan.y}%)`,
-              filter: !switches.lights
-                ? 'brightness(0.55) contrast(1.12) saturate(0.85)'
-                : undefined,
-            }}
-            muted
-            playsInline
-            loop
-            autoPlay
-            onTimeUpdate={(e) => {
-              const v = e.currentTarget
-              if (isFinite(v.duration) && v.duration > 0) {
-                setClipProgress(Math.round((v.currentTime / v.duration) * 1000))
-                setClipTimeText(formatTime(v.currentTime))
-              }
-            }}
-          />
+          <div
+            key={`vid-${currentClip.src}-${slideNonce}`}
+            className={`tour-slide-frame slide-enter-${slideDir}`}
+          >
+            <video
+              ref={videoRef}
+              src={currentClip.src}
+              className="tour-media-video"
+              style={{
+                transform: `scale(1.04) translate(${mediaPan.x}%, ${mediaPan.y}%)`,
+                filter: !switches.lights
+                  ? 'brightness(0.55) contrast(1.12) saturate(0.85)'
+                  : switches.curtains
+                    ? 'brightness(0.94) contrast(1.05) saturate(1.06)'
+                    : undefined,
+              }}
+              muted
+              playsInline
+              loop
+              autoPlay
+              onTimeUpdate={(e) => {
+                const v = e.currentTarget
+                if (isFinite(v.duration) && v.duration > 0) {
+                  setClipProgress(Math.round((v.currentTime / v.duration) * 1000))
+                  setClipTimeText(formatTime(v.currentTime))
+                }
+              }}
+            />
+          </div>
         ) : showRealMedia && currentAngle ? (
-          <img
-            src={currentAngle.src}
-            alt={currentAngle.label}
-            className="tour-media-img"
-            style={{
-              transform: `scale(1.08) translate(${mediaPan.x}%, ${mediaPan.y}%)`,
-              filter: !switches.lights
-                ? 'brightness(0.58) contrast(1.1) saturate(0.88)'
-                : undefined,
-            }}
-          />
+          <div
+            key={`img-${currentAngle.src}-${slideNonce}`}
+            className={`tour-slide-frame slide-enter-${slideDir}`}
+          >
+            <img
+              src={currentAngle.src}
+              alt={currentAngle.label}
+              className="tour-media-img"
+              style={{
+                transform: `scale(1.05) translate(${mediaPan.x}%, ${mediaPan.y}%)`,
+                filter: !switches.lights
+                  ? 'brightness(0.58) contrast(1.1) saturate(0.88)'
+                  : switches.curtains
+                    ? 'brightness(0.95) contrast(1.04) saturate(1.05)'
+                    : undefined,
+              }}
+            />
+          </div>
         ) : null}
       </div>
 
-      {/* Layer 2: Interactive 3D-Projected & Photo-Aligned Pins */}
+      {/* Layer 2: Sleek Minimal Glowing 3D Hotspot Pins & Architectural Detail Dots */}
       {entryDone && !currentClip && (
         <div className="tour-pins">
           {visiblePins.map((pin: TourPin) => {
@@ -724,8 +979,12 @@ export default function ExpeditoHouseTour() {
             let visible = false
 
             if (showRealMedia) {
-              sx = (pin.photoPos[0] + mediaPan.x * 0.01) * (typeof window !== 'undefined' ? window.innerWidth : 1440)
-              sy = (pin.photoPos[1] + mediaPan.y * 0.01) * (typeof window !== 'undefined' ? window.innerHeight : 800)
+              sx =
+                (pin.photoPos[0] + mediaPan.x * 0.01) *
+                (typeof window !== 'undefined' ? window.innerWidth : 1440)
+              sy =
+                (pin.photoPos[1] + mediaPan.y * 0.01) *
+                (typeof window !== 'undefined' ? window.innerHeight : 800)
               visible = activeAngleIdx === 0 || pin.angle === currentAngle?.id
             } else {
               const p = projectedPins[pin.id]
@@ -751,13 +1010,17 @@ export default function ExpeditoHouseTour() {
                 {pin.type === 'room' ? (
                   <button
                     type="button"
-                    className="tour-room-tag t-l"
+                    className="tour-hotspot"
+                    aria-label={pin.title}
                     onClick={(e) => {
                       e.stopPropagation()
                       if (pin.target !== undefined) goToNode(pin.target)
                     }}
                   >
-                    {pin.title}
+                    <span className="tour-hotspot-dot" aria-hidden="true">
+                      <span className="tour-hotspot-pulse" />
+                    </span>
+                    <span className="tour-hotspot-label t-l">{pin.title}</span>
                   </button>
                 ) : (
                   <>
@@ -795,8 +1058,7 @@ export default function ExpeditoHouseTour() {
                                   } else if (pin.angle) {
                                     const idx = activeNode.angles.findIndex((a) => a.id === pin.angle)
                                     if (idx >= 0) {
-                                      setAngleByNode((prev) => ({ ...prev, [activeNodeId]: idx }))
-                                      setWalkMode('media')
+                                      selectAngle(idx)
                                     }
                                     setOpenPinId(null)
                                   }
@@ -824,8 +1086,9 @@ export default function ExpeditoHouseTour() {
         </div>
       )}
 
-      {/* Layer 3: Architectural Interface */}
+      {/* Layer 3: Warm Architectural Studio Smoked-Glass Interface */}
       <div className="tour-ui">
+        {/* Top-Left Logo + Auto-Collapsing Compact Info Card / "?" Button */}
         <button
           type="button"
           className="tour-logo t-d"
@@ -835,7 +1098,39 @@ export default function ExpeditoHouseTour() {
           Expedito House
         </button>
 
-        {/* Top-Center View Tabs (including Google Earth Map Zoom-Out/Zoom-In!) */}
+        {/* Compact Intro/Info Card that auto-collapses into a sleek "?" button on interaction */}
+        <div className="tour-info-anchor">
+          {!infoOpen ? (
+            <button
+              type="button"
+              className="tour-info-btn"
+              aria-label={`Show info for ${activeNode.heading}`}
+              aria-expanded={false}
+              title="Architecture info"
+              onClick={() => setInfoOpen(true)}
+            >
+              <span aria-hidden="true">?</span>
+            </button>
+          ) : (
+            <header key={activeNode.id} className="tour-heading">
+              <div className="tour-heading-top">
+                <div className="tour-heading-level t-l">{activeNode.levelLabel}</div>
+                <button
+                  type="button"
+                  className="tour-heading-close"
+                  aria-label="Collapse info card"
+                  onClick={() => setInfoOpen(false)}
+                >
+                  ×
+                </button>
+              </div>
+              <h1 className="t-d">{activeNode.heading}</h1>
+              <p>{activeNode.text}</p>
+            </header>
+          )}
+        </div>
+
+        {/* Top-Center View Tabs */}
         <nav className="tour-tabs" aria-label="Tour view">
           <button
             type="button"
@@ -883,7 +1178,12 @@ export default function ExpeditoHouseTour() {
 
         {/* 3-Level Architectural Floor Cutaway Switcher (in 3D View & Plan View) */}
         {activeNodeId < 2 && (
-          <div className="tour-cutaway-bar" role="group" aria-label="Floor level cutaway">
+          <div
+            key={`cut-${viewModeKey}`}
+            className="tour-cutaway-bar tour-ui-stagger-1"
+            role="group"
+            aria-label="Floor level cutaway"
+          >
             {CUTAWAY_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
@@ -898,7 +1198,7 @@ export default function ExpeditoHouseTour() {
           </div>
         )}
 
-        {/* Top-Right Controls */}
+        {/* Top-Right Controls: Tour Guide + Live Architectural "N" Compass cleanly below */}
         <div className="tour-top-right">
           <button
             type="button"
@@ -908,50 +1208,95 @@ export default function ExpeditoHouseTour() {
           >
             Tour guide <span className="tour-guide-badge">{savedSpots.length}</span>
           </button>
+
+          {!showRealMedia && (
+            <button
+              type="button"
+              className="tour-compass"
+              onClick={handleAlignNorth}
+              aria-label="Architectural North compass — click to align North"
+              title="Align view North"
+            >
+              <span
+                className="tour-compass-dial"
+                style={{ transform: `rotate(${(-lookHeadingDeg).toFixed(1)}deg)` }}
+                aria-hidden="true"
+              >
+                <span className="tour-compass-needle" />
+                <span className="tour-compass-n">N</span>
+              </span>
+            </button>
+          )}
         </div>
 
-        {/* Dynamic Heading */}
-        <header
-          key={activeNode.id}
-          className={`tour-heading ${isWalk ? 'walk-pos' : ''}`}
-          style={
-            isWalk
-              ? { bottom: `calc(${headingBottomU} * var(--u))` }
-              : undefined
-          }
-        >
-          <div className="tour-heading-level t-l">{activeNode.levelLabel}</div>
-          <h1 className="t-d">{activeNode.heading}</h1>
-          <p>{activeNode.text}</p>
-        </header>
+        {/* Gallery Prev/Next Directional Arrows & Caption/Counter/Dots HUD (in Real Media mode) */}
+        {showRealMedia && slideTotal > 1 && (
+          <>
+            <button
+              type="button"
+              className="tour-gallery-nav prev"
+              aria-label="Previous view"
+              onClick={() => stepGallerySlide(-1)}
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              className="tour-gallery-nav next"
+              aria-label="Next view"
+              onClick={() => stepGallerySlide(1)}
+            >
+              ›
+            </button>
+          </>
+        )}
 
-        {/* Live 3D Architectural Switches */}
-        {activeNode.switches.length > 0 && (
-          <section className="tour-switches" aria-label="Live house switches">
-            {activeNode.switches.map((id) => {
-              const def = SWITCH_DEFS.find((s) => s.id === id)!
-              return (
-                <div key={id} className="tour-sw-row">
-                  <span className="tour-sw-label t-l">{def.label}</span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={switches[id]}
-                    aria-label={def.label}
-                    className="tour-sw-btn"
-                    onClick={() => toggleSwitch(id)}
-                  >
-                    <span className="tour-sw-knob" />
-                  </button>
+        {showRealMedia && (
+          <div
+            className={`tour-gallery-hud ${hasSwitches ? 'above-switches' : ''}`}
+            aria-live="polite"
+          >
+            <div key={`cap-${activeNodeId}-${slideIndex}-${currentClip ? 'v' : 'i'}`} className="tour-gallery-caption">
+              <span className="tour-gallery-room t-l">{activeNode.name}</span>
+              <span className="tour-gallery-sep" aria-hidden="true">·</span>
+              <span className="tour-gallery-title">{slideCaption}</span>
+            </div>
+            {slideTotal > 1 && (
+              <div className="tour-gallery-meta">
+                <div className="tour-gallery-dots" role="tablist" aria-label="Slide navigation">
+                  {Array.from({ length: slideTotal }).map((_, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      role="tab"
+                      aria-selected={idx === slideIndex}
+                      aria-label={`View ${idx + 1} of ${slideTotal}`}
+                      className={`tour-gallery-dot ${idx === slideIndex ? 'active' : ''}`}
+                      onClick={() => {
+                        if (currentClip) playClip(idx)
+                        else selectAngle(idx)
+                      }}
+                    />
+                  ))}
                 </div>
-              )
-            })}
-          </section>
+                <span
+                  key={`cnt-${slideIndex}-${slideTotal}`}
+                  className="tour-gallery-counter t-l"
+                >
+                  {slideIndex + 1} / {slideTotal}
+                </span>
+              </div>
+            )}
+          </div>
         )}
 
         {/* Right-Side 3D / Real Photo & HD Video Dock (in Walk View) */}
         {isWalk && (
-          <section className="tour-media-dock" aria-label="Room view mode and footage">
+          <section
+            key={`dock-${viewModeKey}`}
+            className="tour-media-dock tour-ui-stagger-2"
+            aria-label="Room view mode and footage"
+          >
             <div className="tour-mode-toggle" role="group" aria-label="View mode">
               <button
                 type="button"
@@ -969,7 +1314,10 @@ export default function ExpeditoHouseTour() {
                 type="button"
                 className="tour-mode-btn t-l"
                 aria-pressed={walkMode === 'media'}
-                onClick={() => setWalkMode('media')}
+                onClick={() => {
+                  triggerSlideTransition('fade')
+                  setWalkMode('media')
+                }}
               >
                 Real Photos
               </button>
@@ -985,14 +1333,10 @@ export default function ExpeditoHouseTour() {
                   key={ang.id}
                   type="button"
                   className="tour-angle-btn t-l"
-                  aria-pressed={walkMode === 'media' && activeClipIdx === null && activeAngleIdx === idx}
-                  onClick={() => {
-                    setActiveClipIdx(null)
-                    setClipPlaying(false)
-                    setAngleByNode((prev) => ({ ...prev, [activeNodeId]: idx }))
-                    setWalkMode('media')
-                    setMediaPan({ x: 0, y: 0 })
-                  }}
+                  aria-pressed={
+                    walkMode === 'media' && activeClipIdx === null && activeAngleIdx === idx
+                  }
+                  onClick={() => selectAngle(idx)}
                 >
                   {ang.label}
                 </button>
@@ -1003,7 +1347,9 @@ export default function ExpeditoHouseTour() {
               <div className="tour-clip-section">
                 <button
                   type="button"
-                  className={`tour-clip-play t-l ${activeClipIdx !== null && clipPlaying ? 'playing' : ''}`}
+                  className={`tour-clip-play t-l ${
+                    activeClipIdx !== null && clipPlaying ? 'playing' : ''
+                  }`}
                   onClick={toggleClipPlay}
                 >
                   <span>
@@ -1057,38 +1403,75 @@ export default function ExpeditoHouseTour() {
           </section>
         )}
 
-        {/* Interactive Minimap (visible while walking) */}
+        {/* Interactive Minimap (visible while walking, cleanly positioned below compass) */}
         {isWalk && (
           <button
             type="button"
-            className="tour-minimap"
+            className={`tour-minimap tour-ui-stagger-1 ${showRealMedia ? 'no-compass' : ''}`}
             aria-label="Open top-down 3D floor plan"
             onClick={() => goToNode(0)}
           >
             <img src="/andrew/plan.jpg" alt="Expedito House architectural floor plan minimap" />
             <svg viewBox="0 0 300 200" aria-hidden="true">
-              <g transform={`translate(${minimapX.toFixed(1)}, ${minimapY.toFixed(1)}) rotate(${minimapRot.toFixed(1)})`}>
-                <path d="M0 0 L-26 -46 A53 53 0 0 1 26 -46Z" fill="rgba(246,247,249,0.85)" />
-                <circle cx="0" cy="0" r="8.5" fill="#1463FF" stroke="#F6F7F9" strokeWidth="3.5" />
+              <g
+                transform={`translate(${minimapX.toFixed(1)}, ${minimapY.toFixed(1)}) rotate(${minimapRot.toFixed(1)})`}
+              >
+                <path d="M0 0 L-26 -46 A53 53 0 0 1 26 -46Z" fill="rgba(224,159,69,0.42)" />
+                <circle cx="0" cy="0" r="8.5" fill="#E09F45" stroke="#121418" strokeWidth="3.5" />
               </g>
             </svg>
           </button>
         )}
 
-        {/* Interactive Hint */}
-        {entryDone && interactCount < 3 && (
-          <div className="tour-hint" role="status">
+        {/* Interactive Hint (positioned cleanly above centered light-switch bar) */}
+        {entryDone && interactCount < 3 && !showRealMedia && (
+          <div className={`tour-hint ${hasSwitches ? 'above-switches' : ''}`} role="status">
             <span className="tour-keycap t-l">{isWalk ? 'WASD' : 'DRAG'}</span>
             <span>
               {isWalk
-                ? 'to walk room-to-room. Drag to look around in 3D or switch to Real Photos.'
-                : 'to orbit 360° around the 3-level model. Scroll to zoom or click any room.'}
+                ? 'to walk room-to-room. Drag to look around or switch to Real Photos.'
+                : 'to orbit 360° around Expedito House. Scroll to zoom or hover any glowing pin.'}
             </span>
           </div>
         )}
 
-        {/* Bottom Room Chips (All 8 Spaces across all 3 levels!) */}
-        <nav className="tour-chips" aria-label="House spaces">
+        {/* Centered Compact Floating Light & Gate Switch Bar (Never triggers horizontal scrollbar) */}
+        {hasSwitches && (
+          <section
+            key={`sw-${activeNode.id}`}
+            className="tour-switches tour-ui-stagger-2"
+            aria-label="Live house lighting and gate controls"
+          >
+            {activeNode.switches.map((id) => {
+              const def = SWITCH_DEFS.find((s) => s.id === id)!
+              const isOn = switches[id]
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="switch"
+                  aria-checked={isOn}
+                  aria-label={
+                    id === 'curtains'
+                      ? `${def.label} — ${isOn ? 'Twilight mode' : 'Daylight mode'}`
+                      : def.label
+                  }
+                  className={`tour-sw-pill ${isOn ? 'is-on' : ''}`}
+                  onClick={() => toggleSwitch(id)}
+                >
+                  <span className="tour-sw-indicator" aria-hidden="true" />
+                  <span className="tour-sw-label t-l">{def.label}</span>
+                  {id === 'curtains' && (
+                    <span className="tour-sw-mode">{isOn ? 'Twilight' : 'Day'}</span>
+                  )}
+                </button>
+              )
+            })}
+          </section>
+        )}
+
+        {/* Bottom Room Navigation Bar (All 8 Spaces across all 3 levels) */}
+        <nav className="tour-chips tour-ui-stagger-3" aria-label="House spaces">
           {WALK_NODE_IDS.map((id) => {
             const n = nodes.find((x) => x.id === id)!
             return (
@@ -1106,14 +1489,14 @@ export default function ExpeditoHouseTour() {
         </nav>
       </div>
 
-      {/* Tour Guide Drawer */}
+      {/* Tour Guide Drawer (Dark Smoked Glass + Warm Amber Accent) */}
       {guideOpen && (
         <aside className="tour-guide-panel" aria-label="Tour guide and saved spots">
-          <div className="flex items-center justify-between mb-4">
+          <div className="tour-guide-head">
             <h2 className="t-d text-2xl">Tour guide</h2>
             <button
               type="button"
-              className="w-8 h-8 rounded-full grid place-items-center bg-black/10 text-lg"
+              className="tour-guide-close"
               onClick={() => setGuideOpen(false)}
               aria-label="Close tour guide"
             >
@@ -1124,25 +1507,28 @@ export default function ExpeditoHouseTour() {
           <div className="mb-4">
             <div className="flex justify-between text-xs t-l mb-1.5 opacity-75">
               <span>Visited spaces</span>
-              <span>{visitedRooms.length} / {WALK_NODE_IDS.length} spaces</span>
+              <span>
+                {visitedRooms.length} / {WALK_NODE_IDS.length} spaces
+              </span>
             </div>
-            <div className="h-2 rounded-full bg-black/10 overflow-hidden">
+            <div className="tour-progress-track">
               <div
-                className="h-full bg-[#1463FF] transition-all duration-300"
+                className="tour-progress-fill"
                 style={{ width: `${(visitedRooms.length / WALK_NODE_IDS.length) * 100}%` }}
               />
             </div>
           </div>
 
           {savedSpots.length === 0 ? (
-            <div className="py-3 border-t border-black/15">
+            <div className="tour-guide-empty">
               <h3 className="t-d text-lg mb-1">No saved spots yet.</h3>
               <p className="text-sm opacity-80 mb-3">
-                Explore all 3 levels of Expedito House and tap any dot to inspect architectural details or bookmark favorite views.
+                Explore all 3 levels of Expedito House and tap any pin to inspect architectural
+                details or bookmark favorite views.
               </p>
               <button
                 type="button"
-                className="w-full h-10 rounded-full bg-[#0E1014] text-[#F6F7F9] t-l text-xs"
+                className="tour-guide-cta t-l"
                 onClick={() => {
                   setGuideOpen(false)
                   goToNode(8)
@@ -1152,33 +1538,36 @@ export default function ExpeditoHouseTour() {
               </button>
             </div>
           ) : (
-            <ul className="border-t border-black/15 divide-y divide-black/15 mb-3">
+            <ul className="tour-guide-list">
               {savedSpots.map((id) => {
                 const pin = TOUR_PINS.find((p) => p.id === id)
                 if (!pin) return null
                 const room = nodes.find((n) => n.id === pin.node)
                 return (
-                  <li key={id} className="py-2.5 flex items-center justify-between gap-2">
+                  <li key={id} className="tour-guide-item">
                     <div>
                       <div className="font-bold text-sm">{pin.title}</div>
-                      <div className="t-l text-[11px] opacity-60">
+                      <div className="t-l text-[11px] opacity-65">
                         {room?.name} · {pin.tag}
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        className="px-3 h-7 rounded-full bg-[#1463FF] text-white t-l text-[10px]"
+                        className="tour-guide-visit t-l"
                         onClick={() => {
                           setGuideOpen(false)
-                          goToNode(pin.node, { angleId: pin.angle, forceMedia: Boolean(pin.angle) })
+                          goToNode(pin.node, {
+                            angleId: pin.angle,
+                            forceMedia: Boolean(pin.angle),
+                          })
                         }}
                       >
                         Visit
                       </button>
                       <button
                         type="button"
-                        className="w-7 h-7 rounded-full bg-black/10 grid place-items-center"
+                        className="tour-guide-remove"
                         onClick={() => toggleSaveSpot(id)}
                         aria-label={`Remove ${pin.title}`}
                       >
@@ -1193,7 +1582,7 @@ export default function ExpeditoHouseTour() {
 
           <button
             type="button"
-            className="w-full h-10 rounded-full border border-black/20 t-l text-xs mt-2 hover:bg-black/5"
+            className="tour-guide-folder t-l"
             onClick={() => folderInputRef.current?.click()}
           >
             Load custom ./andrew/ folder
@@ -1213,7 +1602,7 @@ export default function ExpeditoHouseTour() {
         onModeChange={setEarthMode}
       />
 
-      {/* Enhanced Luxury Twilight Entry & Loading Cover */}
+      {/* Luxury Twilight Entry & Loading Cover (Staggered Upward Reveal) */}
       {!entryDone && (
         <div
           className={`tour-entry-cover ${entryDiving ? 'diving' : ''}`}
@@ -1231,18 +1620,23 @@ export default function ExpeditoHouseTour() {
           <div className="tour-entry-frame" aria-hidden="true" />
 
           <div className="tour-entry-card">
-            <div className="tour-entry-eyebrow">Catalunan Grande &middot; Davao City</div>
-            <h1 className="tour-entry-title">
+            <div className="tour-entry-eyebrow hero-stagger-1">
+              Catalunan Grande &middot; Davao City
+            </div>
+            <h1 className="tour-entry-title hero-stagger-2">
               Expedito
               <br />
               House
             </h1>
-            <p className="tour-entry-desc">
-              Full 3-level interactive 3D architectural recreation &amp; real video walkthrough — from the streetfront gate, covered porch, altar foyer, living &amp; kitchen, master suite &amp; lower walk-in closet, up to Andrew&apos;s 2F loft studio and polycarbonate canopy balcony.
+            <p className="tour-entry-desc hero-stagger-3">
+              Full 3-level interactive 3D architectural recreation &amp; real video walkthrough —
+              from the streetfront gate, covered porch, altar foyer, living &amp; kitchen, master
+              suite &amp; lower walk-in closet, up to Andrew&apos;s 2F loft studio and
+              polycarbonate canopy balcony.
             </p>
 
             {!sceneReady ? (
-              <div className="tour-loader-wrap" role="status" aria-live="polite">
+              <div className="tour-loader-wrap hero-stagger-4" role="status" aria-live="polite">
                 <div className="tour-loader-track">
                   <div className="tour-loader-bar" style={{ width: `${loadPct}%` }} />
                 </div>
@@ -1251,7 +1645,7 @@ export default function ExpeditoHouseTour() {
                 </span>
               </div>
             ) : (
-              <div className="tour-entry-actions">
+              <div className="tour-entry-actions hero-stagger-4">
                 <button
                   type="button"
                   className="tour-andrew-btn"
@@ -1269,10 +1663,10 @@ export default function ExpeditoHouseTour() {
               </div>
             )}
 
-            <div className="tour-entry-status">{statusMsg}</div>
+            <div className="tour-entry-status hero-stagger-5">{statusMsg}</div>
           </div>
 
-          <footer className="tour-entry-credit">
+          <footer className="tour-entry-credit hero-stagger-6">
             Developed by <strong>Lizandro Mamusog</strong>
           </footer>
         </div>

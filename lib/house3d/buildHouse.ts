@@ -15,6 +15,7 @@ export interface InteractiveHouseRefs {
   gateRightPivot: THREE.Group
   ceilingFans: THREE.Group[]
   sunShades: THREE.Mesh[]
+  trees: THREE.Group[]
 }
 
 export interface BuiltHouse {
@@ -29,8 +30,8 @@ export interface BuiltHouse {
   }
   interactive: InteractiveHouseRefs
   materials: HouseMaterials
-  applyCutaway: (level: FloorLevel) => void
-  updateAnimation: (dt: number, weights: Record<SwitchId, number>) => void
+  applyCutaway: (level: FloorLevel, instant?: boolean) => void
+  updateAnimation: (dt: number, weights: Record<SwitchId, number>, twilight?: number) => void
 }
 
 function addBox(
@@ -76,21 +77,25 @@ function addTree(parent: THREE.Object3D, x: number, y: number, z: number, scale:
   const g = new THREE.Group()
   g.position.set(x, y, z)
   addCyl(g, 0.14 * scale, 0.24 * scale, 2.8 * scale, 0, 1.4 * scale, 0, M.bark, 8)
+  const canopy = new THREE.Group()
+  canopy.position.set(0, 2.5 * scale, 0)
   const puffs: [number, number, number, number, boolean][] = [
-    [0, 3.3 * scale, 0, 1.45 * scale, false],
-    [0.85 * scale, 2.9 * scale, 0.5 * scale, 1.15 * scale, true],
-    [-0.9 * scale, 2.85 * scale, -0.4 * scale, 1.1 * scale, false],
-    [0.3 * scale, 3.8 * scale, -0.6 * scale, 1.05 * scale, true],
-    [-0.4 * scale, 3.55 * scale, 0.75 * scale, 1.0 * scale, false],
+    [0, 0.8 * scale, 0, 1.45 * scale, false],
+    [0.85 * scale, 0.4 * scale, 0.5 * scale, 1.15 * scale, true],
+    [-0.9 * scale, 0.35 * scale, -0.4 * scale, 1.1 * scale, false],
+    [0.3 * scale, 1.3 * scale, -0.6 * scale, 1.05 * scale, true],
+    [-0.4 * scale, 1.05 * scale, 0.75 * scale, 1.0 * scale, false],
   ]
   for (const [px, py, pz, r, dark] of puffs) {
     const s = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), dark ? M.foliageDark : M.foliage)
     s.position.set(px, py, pz)
     s.castShadow = true
     s.receiveShadow = true
-    g.add(s)
+    canopy.add(s)
   }
+  g.add(canopy)
   parent.add(g)
+  return canopy
 }
 
 function addToilet(parent: THREE.Object3D, x: number, y: number, z: number, rotY: number, M: HouseMaterials) {
@@ -169,6 +174,8 @@ export function buildExpeditoHouse(): BuiltHouse {
   const porchLights: THREE.PointLight[] = []
   const ceilingFans: THREE.Group[] = []
   const sunShades: THREE.Mesh[] = []
+  const trees: THREE.Group[] = []
+  const bushes: THREE.Mesh[] = []
 
   // =========================================================================
   // 1. SITE, SLOPING LOT, STREET, DRIVEWAY, PERIMETER FENCE & TREES
@@ -219,6 +226,7 @@ export function buildExpeditoHouse(): BuiltHouse {
     bush.scale.set(1.2, 0.9, 0.85)
     bush.castShadow = true
     site.add(bush)
+    bushes.push(bush)
   }
 
   // Animated Double-Leaf Driveway Gate (X = 1.85 to 5.8, Z = 4.8)
@@ -248,13 +256,13 @@ export function buildExpeditoHouse(): BuiltHouse {
   addCyl(site, 0.13, 0.18, 8.2, 6.6, 4.0, 5.1, M.concrete, 10)
 
   // Lush Davao tropical trees surrounding the house (clear of perimeter walls!)
-  addTree(site, -9.2, -0.2, 1.5, 1.3, M)
-  addTree(site, -9.0, -0.6, -3.8, 1.4, M)
-  addTree(site, -5.6, -2.5, -8.8, 1.55, M)
-  addTree(site, -1.2, -2.6, -9.1, 1.6, M)
-  addTree(site, 3.6, -2.6, -8.8, 1.45, M)
-  addTree(site, 9.2, -1.2, -3.4, 1.4, M)
-  addTree(site, 9.3, -0.2, 1.4, 1.25, M)
+  trees.push(addTree(site, -9.2, -0.2, 1.5, 1.3, M))
+  trees.push(addTree(site, -9.0, -0.6, -3.8, 1.4, M))
+  trees.push(addTree(site, -5.6, -2.5, -8.8, 1.55, M))
+  trees.push(addTree(site, -1.2, -2.6, -9.1, 1.6, M))
+  trees.push(addTree(site, 3.6, -2.6, -8.8, 1.45, M))
+  trees.push(addTree(site, 9.2, -1.2, -3.4, 1.4, M))
+  trees.push(addTree(site, 9.3, -0.2, 1.4, 1.25, M))
 
   // =========================================================================
   // 2. LOWER LEVEL / BASEMENT WALK-IN CLOSET (Under Master Suite: Y = -2.65..0)
@@ -334,12 +342,12 @@ export function buildExpeditoHouse(): BuiltHouse {
     ground.add(fan)
     ceilingFans.push(fan)
   }
-  // Porch & Carport lights
+  // Porch & Carport lights (warm 3000K golden architectural glow)
   const carportDome = addCyl(ground, 0.2, 0.2, 0.07, 3.8, 2.86, 3.45, porchGlowMat, 16)
   carportDome.castShadow = false
-  const pLight1 = new THREE.PointLight(0xffdfb0, 1.5, 8)
+  const pLight1 = new THREE.PointLight(0xffc978, 1.8, 11.5, 1.5)
   pLight1.position.set(3.8, 2.65, 3.45)
-  const pLight2 = new THREE.PointLight(0xffdfb0, 1.2, 8)
+  const pLight2 = new THREE.PointLight(0xffc570, 1.6, 11.5, 1.5)
   pLight2.position.set(-2.2, 2.65, 3.45)
   ground.add(pLight1, pLight2)
   porchLights.push(pLight1, pLight2)
@@ -416,7 +424,7 @@ export function buildExpeditoHouse(): BuiltHouse {
   wirePend.position.set(2.55, 2.48, 0.55)
   ground.add(wirePend)
   addCyl(ground, 0.06, 0.06, 0.12, 2.55, 2.48, 0.55, ceilingWarmGlow, 10)
-  const foyerLight = new THREE.PointLight(0xffd9a0, 1.0, 5.5)
+  const foyerLight = new THREE.PointLight(0xffca78, 1.4, 7.5, 1.5)
   foyerLight.position.set(2.55, 2.35, 0.55)
   ground.add(foyerLight)
   ceilingLights.push(foyerLight)
@@ -462,7 +470,7 @@ export function buildExpeditoHouse(): BuiltHouse {
   const globe = new THREE.Mesh(new THREE.SphereGeometry(0.18, 16, 14), livingLampBulb)
   globe.position.set(-4.15, 1.44, 1.75)
   ground.add(globe)
-  const livingLampLight = new THREE.PointLight(0xffd28a, 1.6, 7.5)
+  const livingLampLight = new THREE.PointLight(0xffbe62, 2.1, 10.5, 1.45)
   livingLampLight.position.set(-3.95, 1.55, 1.65)
   ground.add(livingLampLight)
 
@@ -486,7 +494,7 @@ export function buildExpeditoHouse(): BuiltHouse {
     ringGroup.add(t)
   }
   ground.add(ringGroup)
-  const livLight = new THREE.PointLight(0xffe6bd, 1.7, 9.5)
+  const livLight = new THREE.PointLight(0xffcc7e, 2.2, 12.5, 1.45)
   livLight.position.set(-1.5, 2.45, 0.55)
   ground.add(livLight)
   ceilingLights.push(livLight)
@@ -567,7 +575,7 @@ export function buildExpeditoHouse(): BuiltHouse {
   // Kitchen flush circular ceiling light
   const kitLamp = addCyl(ground, 0.24, 0.24, 0.08, 2.65, 2.86, -3.3, ceilingCoolGlow, 16)
   kitLamp.castShadow = false
-  const kitLight = new THREE.PointLight(0xffedd4, 1.65, 9)
+  const kitLight = new THREE.PointLight(0xffcf82, 2.1, 12, 1.45)
   kitLight.position.set(1.6, 2.5, -3.2)
   ground.add(kitLight)
   ceilingLights.push(kitLight)
@@ -619,7 +627,7 @@ export function buildExpeditoHouse(): BuiltHouse {
   addBox(ground, 1.28, 0.06, 0.08, -3.9, 2.22, -3.82, M.darkSteel)
   addCyl(ground, 0.14, 0.14, 0.03, -3.85, 2.35, -4.45, M.chrome, 14) // rain shower head
   addToilet(ground, -3.58, 0.08, -3.32, -Math.PI / 2, M)
-  const masLight = new THREE.PointLight(0xffdfb0, 1.35, 7)
+  const masLight = new THREE.PointLight(0xffca7a, 1.8, 9.5, 1.5)
   masLight.position.set(-2.5, 2.55, -3.4)
   ground.add(masLight)
   ceilingLights.push(masLight)
@@ -734,7 +742,7 @@ export function buildExpeditoHouse(): BuiltHouse {
   addBox(upper, 0.65, 0.62, 0.24, 5.18, 4.95, -5.1, M.clearGlass, false, false)
   addToilet(upper, 5.38, 3.1, -2.25, -Math.PI / 2, M)
   addPedestalSink(upper, 5.38, 3.1, -3.05, -Math.PI / 2, M)
-  const bath2fLight = new THREE.PointLight(0xffdfb0, 1.1, 5.5)
+  const bath2fLight = new THREE.PointLight(0xffca7a, 1.5, 7.5, 1.5)
   bath2fLight.position.set(5.15, 5.45, -3.3)
   upper.add(bath2fLight)
   ceilingLights.push(bath2fLight)
@@ -828,61 +836,247 @@ export function buildExpeditoHouse(): BuiltHouse {
   addBox(roof, 7.9, 0.28, 0.18, 2.4, 6.32, 2.85, M.darkSteel) // front roof fascia
 
   // =========================================================================
-  // 7. CUTAWAY & ANIMATION CONTROLLERS
+  // 7. SMOOTH FLOOR-SLICING LIFT/FADE & AMBIENT ANIMATION CONTROLLERS
   // =========================================================================
-  const applyCutaway = (level: FloorLevel) => {
-    lower.visible = true
-    ground.visible = level !== 'lower'
-    upper.visible = level === 'all' || level === 'cutaway' || level === 'upper'
-    balcony.visible = level === 'all' || level === 'cutaway' || level === 'upper'
-    roof.visible = level === 'all'
-    site.visible = level !== 'lower'
+  // Isolate materials per sliceable level so each floor can smoothly lift & fade independently!
+  type SliceKey = 'site' | 'ground' | 'upper' | 'balcony' | 'roof'
+  interface LevelMatEntry {
+    mat: THREE.Material
+    baseOpacity: number
+    baseTransparent: boolean
+    baseDepthWrite: boolean
+  }
+  interface LevelSliceState {
+    group: THREE.Group
+    liftY: number
+    alpha: number
+    target: number
+    mats: LevelMatEntry[]
+    lights: THREE.PointLight[]
   }
 
+  const ceilingWarmClones: THREE.MeshStandardMaterial[] = [ceilingWarmGlow]
+  const ceilingCoolClones: THREE.MeshStandardMaterial[] = [ceilingCoolGlow]
+  const blueCoveClones: THREE.MeshStandardMaterial[] = [blueCoveMat]
+  const livingLampClones: THREE.MeshStandardMaterial[] = [livingLampBulb]
+  const porchGlowClones: THREE.MeshStandardMaterial[] = [porchGlowMat]
+
+  const registerDynamicClone = (orig: THREE.Material, cloned: THREE.Material) => {
+    if (orig === ceilingWarmGlow) ceilingWarmClones.push(cloned as THREE.MeshStandardMaterial)
+    else if (orig === ceilingCoolGlow) ceilingCoolClones.push(cloned as THREE.MeshStandardMaterial)
+    else if (orig === blueCoveMat) blueCoveClones.push(cloned as THREE.MeshStandardMaterial)
+    else if (orig === livingLampBulb) livingLampClones.push(cloned as THREE.MeshStandardMaterial)
+    else if (orig === porchGlowMat) porchGlowClones.push(cloned as THREE.MeshStandardMaterial)
+  }
+
+  const prepareSliceLevel = (group: THREE.Group, liftY: number): LevelSliceState => {
+    const map = new Map<THREE.Material, THREE.Material>()
+    const mats: LevelMatEntry[] = []
+    const lights: THREE.PointLight[] = []
+
+    group.traverse((obj) => {
+      if ((obj as THREE.PointLight).isPointLight) {
+        lights.push(obj as THREE.PointLight)
+      }
+      const mesh = obj as THREE.Mesh
+      if (!mesh.isMesh || !mesh.material) return
+      const cloneOne = (m: THREE.Material) => {
+        let cloned = map.get(m)
+        if (!cloned) {
+          cloned = m.clone()
+          map.set(m, cloned)
+          registerDynamicClone(m, cloned)
+          mats.push({
+            mat: cloned,
+            baseOpacity: typeof cloned.opacity === 'number' ? cloned.opacity : 1,
+            baseTransparent: Boolean(cloned.transparent),
+            baseDepthWrite: cloned.depthWrite !== undefined ? cloned.depthWrite : true,
+          })
+        }
+        return cloned
+      }
+      if (Array.isArray(mesh.material)) {
+        mesh.material = mesh.material.map(cloneOne)
+      } else {
+        mesh.material = cloneOne(mesh.material)
+      }
+    })
+
+    return { group, liftY, alpha: 1, target: 1, mats, lights }
+  }
+
+  const sliceLevels: Record<SliceKey, LevelSliceState> = {
+    site: prepareSliceLevel(site, -0.9),
+    ground: prepareSliceLevel(ground, 1.75),
+    upper: prepareSliceLevel(upper, 2.0),
+    balcony: prepareSliceLevel(balcony, 2.25),
+    roof: prepareSliceLevel(roof, 2.8),
+  }
+
+  const applySliceVisual = (st: LevelSliceState) => {
+    const a = st.alpha
+    if (a <= 0.006) {
+      st.group.visible = false
+      st.group.position.y = st.liftY
+      return
+    }
+    st.group.visible = true
+    // Smooth eased lift curve as floor fades out (glides gently upward while dissolving)
+    const inv = 1 - a
+    const liftCurve = inv * inv * (3 - 2 * inv)
+    st.group.position.y = liftCurve * st.liftY
+
+    const fullyOpaque = a >= 0.994
+    for (const entry of st.mats) {
+      if (fullyOpaque) {
+        if (entry.mat.transparent !== entry.baseTransparent) {
+          entry.mat.transparent = entry.baseTransparent
+          entry.mat.needsUpdate = true
+        }
+        entry.mat.opacity = entry.baseOpacity
+        entry.mat.depthWrite = entry.baseDepthWrite
+      } else {
+        if (!entry.mat.transparent) {
+          entry.mat.transparent = true
+          entry.mat.needsUpdate = true
+        }
+        entry.mat.opacity = entry.baseOpacity * a
+        entry.mat.depthWrite = entry.baseDepthWrite && a > 0.52
+      }
+    }
+  }
+
+  const applyCutaway = (level: FloorLevel, instant = false) => {
+    lower.visible = true
+    sliceLevels.ground.target = level !== 'lower' ? 1 : 0
+    sliceLevels.upper.target = level === 'all' || level === 'cutaway' || level === 'upper' ? 1 : 0
+    sliceLevels.balcony.target = level === 'all' || level === 'cutaway' || level === 'upper' ? 1 : 0
+    sliceLevels.roof.target = level === 'all' ? 1 : 0
+    sliceLevels.site.target = level !== 'lower' ? 1 : 0
+
+    if (instant) {
+      ;(Object.values(sliceLevels) as LevelSliceState[]).forEach((st) => {
+        st.alpha = st.target
+        applySliceVisual(st)
+      })
+    }
+  }
+
+  // Keep dynamic light-level multipliers so floor lights fade seamlessly with their level
+  const lightLevelMap = new Map<THREE.PointLight, SliceKey>()
+  ;(Object.entries(sliceLevels) as [SliceKey, LevelSliceState][]).forEach(([k, st]) => {
+    st.lights.forEach((l) => lightLevelMap.set(l, k))
+  })
+
+  // Make sheer shades translucent & graceful so twilight interiors glow clearly through them
+  M.sheerShade.opacity = 0.34
+  for (const s of sunShades) {
+    const m = s.material as THREE.MeshStandardMaterial
+    m.opacity = 0.34
+  }
+
+  let elapsedTime = 0
   let fanAngle = 0
-  const updateAnimation = (dt: number, weights: Record<SwitchId, number>) => {
+  let gateProgress = 1 // 1 = open, 0 = closed
+  const updateAnimation = (dt: number, weights: Record<SwitchId, number>, twilight = 0.7) => {
+    elapsedTime += dt
+
+    // Smoothly animate floor slicing (gliding upward & fading out/in)
+    ;(Object.values(sliceLevels) as LevelSliceState[]).forEach((st) => {
+      const diff = st.target - st.alpha
+      if (Math.abs(diff) > 0.001) {
+        const speed = st.target < st.alpha ? 5.2 : 6.2
+        st.alpha += diff * Math.min(1, 1 - Math.exp(-dt * speed))
+        if (Math.abs(st.target - st.alpha) <= 0.002) {
+          st.alpha = st.target
+        }
+        applySliceVisual(st)
+      }
+    })
+
     // Smoothly rotate twin porch ceiling fans
-    fanAngle += dt * 2.2
+    fanAngle += dt * 2.15
     for (const f of ceilingFans) {
       f.rotation.y = fanAngle
     }
 
+    // Subtle organic Davao tropical breeze on trees & streetfront greenery
+    for (let i = 0; i < trees.length; i++) {
+      const canopy = trees[i]
+      const phase = i * 1.37
+      const speed = 0.9 + (i % 3) * 0.18
+      canopy.rotation.z = Math.sin(elapsedTime * speed + phase) * 0.028
+      canopy.rotation.x = Math.cos(elapsedTime * speed * 0.76 + phase * 1.1) * 0.018
+    }
+    for (let i = 0; i < bushes.length; i++) {
+      const b = bushes[i]
+      b.rotation.z = Math.sin(elapsedTime * 1.35 + i * 0.85) * 0.032
+    }
+
+    // Warm 3000K architectural glow boost in Twilight mode (twilight: 0 = Day, 1 = Twilight)
+    const twilightBoost = 0.85 + twilight * 1.45
+    const emissiveBoost = 0.8 + twilight * 1.05
+
     // Weight: 0 = ON (default), 1 = OFF
     const ceilingOn = 1 - weights.lights
     for (const l of ceilingLights) {
-      l.intensity = 1.45 * ceilingOn
+      const lk = lightLevelMap.get(l)
+      const lvlAlpha = lk ? sliceLevels[lk].alpha : 1
+      l.intensity = 1.75 * twilightBoost * ceilingOn * lvlAlpha
     }
-    ceilingWarmGlow.emissiveIntensity = 0.12 + 1.5 * ceilingOn
-    ceilingCoolGlow.emissiveIntensity = 0.12 + 1.45 * ceilingOn
-    blueCoveLight.intensity = 1.45 * ceilingOn
-    blueCoveMat.emissiveIntensity = 0.15 + 1.65 * ceilingOn
+    for (const m of ceilingWarmClones) {
+      m.emissive.setHex(0xffc164)
+      m.emissiveIntensity = 0.12 + 1.85 * emissiveBoost * ceilingOn
+    }
+    for (const m of ceilingCoolClones) {
+      m.emissiveIntensity = 0.12 + 1.55 * (0.9 + twilight * 0.65) * ceilingOn
+    }
+    const upperAlpha = sliceLevels.upper.alpha
+    blueCoveLight.intensity = 1.5 * (0.85 + twilight * 0.9) * ceilingOn * upperAlpha
+    for (const m of blueCoveClones) {
+      m.emissiveIntensity = 0.14 + 1.8 * (0.9 + twilight * 0.65) * ceilingOn
+    }
 
-    // Living lamp
+    // Living lamp (warm 3000K golden focal light)
     const lampOn = 1 - weights.lamp
-    livingLampLight.intensity = 1.65 * lampOn
-    livingLampBulb.emissiveIntensity = 0.1 + 1.8 * lampOn
+    const groundAlpha = sliceLevels.ground.alpha
+    livingLampLight.intensity = 2.15 * twilightBoost * lampOn * groundAlpha
+    for (const m of livingLampClones) {
+      m.emissive.setHex(0xffb84d)
+      m.emissiveIntensity = 0.12 + 2.2 * emissiveBoost * lampOn
+    }
 
-    // Porch lights
+    // Porch lights (warm 3000K welcoming glow)
     const porchOn = 1 - weights.porch
     for (const l of porchLights) {
-      l.intensity = 1.45 * porchOn
+      l.intensity = 1.8 * twilightBoost * porchOn * groundAlpha
     }
-    porchGlowMat.emissiveIntensity = 0.1 + 1.6 * porchOn
+    for (const m of porchGlowClones) {
+      m.emissive.setHex(0xffbe5c)
+      m.emissiveIntensity = 0.12 + 1.95 * emissiveBoost * porchOn
+    }
 
-    // Sun shading / curtains: weight 0 = open (retracted), weight 1 = drawn down!
-    const shadeScale = 0.05 + weights.curtains * 0.95
+    // Sun shading: smooth sheer shade extension paired with Day/Twilight mood
+    // Keep shades graceful (max 0.42 drop) so glowing living & balcony interiors remain vivid
+    const shadeScale = 0.04 + (1 - weights.curtains) * 0.36
     for (const s of sunShades) {
       s.scale.y = shadeScale
-      s.visible = shadeScale > 0.07
+      s.visible = shadeScale > 0.06
     }
 
-    // Front double-leaf gate: weight 0 = open (swung inward ~78deg), weight 1 = closed (0deg)
-    const openFrac = 1 - weights.door
-    gateLeftPivot.rotation.y = openFrac * 1.32
-    gateRightPivot.rotation.y = -openFrac * 1.32
+    // Animated double-leaf front driveway gate with smooth eased swing + subtle ambient open settle
+    const targetGate = 1 - weights.door // 1 = open, 0 = closed
+    gateProgress += (targetGate - gateProgress) * Math.min(1, 1 - Math.exp(-dt * 4.5))
+    const easedGate =
+      gateProgress < 0.5
+        ? 4 * gateProgress * gateProgress * gateProgress
+        : 1 - Math.pow(-2 * gateProgress + 2, 3) / 2
+    const ambientGateBreath = easedGate * Math.sin(elapsedTime * 0.72) * 0.014
+    gateLeftPivot.rotation.y = easedGate * 1.32 + ambientGateBreath
+    gateRightPivot.rotation.y = -(easedGate * 1.32 + ambientGateBreath * 0.85)
   }
 
-  applyCutaway('cutaway')
+  applyCutaway('cutaway', true)
 
   return {
     root,
@@ -900,6 +1094,7 @@ export function buildExpeditoHouse(): BuiltHouse {
       gateRightPivot,
       ceilingFans,
       sunShades,
+      trees,
     },
     materials: M,
     applyCutaway,
