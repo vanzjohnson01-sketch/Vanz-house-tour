@@ -2,17 +2,48 @@ import { Analytics } from '@vercel/analytics/next'
 import type { Metadata, Viewport } from 'next'
 import './globals.css'
 
+const siteUrl =
+  process.env.NEXT_PUBLIC_SITE_URL ||
+  (process.env.VERCEL_PROJECT_PRODUCTION_URL
+    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+    : process.env.VERCEL_URL
+      ? `https://${process.env.VERCEL_URL}`
+      : 'http://localhost:3000')
+
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: "Expedito House — Andrew's 3D House Tour",
   description:
     'Interactive 3-level 3D architectural house tour of Expedito House in Catalunan Grande, Davao City.',
   icons: {
     icon: [
-      { url: '/icon-light-32x32.png', media: '(prefers-color-scheme: light)' },
-      { url: '/icon-dark-32x32.png', media: '(prefers-color-scheme: dark)' },
-      { url: '/icon.svg', type: 'image/svg+xml' },
+      { url: '/icon-light-32x32.png', sizes: '32x32', type: 'image/png' },
+      { url: '/icon-192x192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icon-512x512.png', sizes: '512x512', type: 'image/png' },
     ],
-    apple: '/apple-icon.png',
+    shortcut: '/favicon.ico',
+    apple: [{ url: '/apple-icon.png', sizes: '180x180', type: 'image/png' }],
+  },
+  openGraph: {
+    title: "Expedito House — Andrew's 3D House Tour",
+    description:
+      'Interactive 3-level 3D architectural house tour of Expedito House in Catalunan Grande, Davao City.',
+    type: 'website',
+    images: [
+      {
+        url: '/og-image.jpg',
+        width: 959,
+        height: 958,
+        alt: "Expedito House — Andrew's 3D House Tour",
+      },
+    ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: "Expedito House — Andrew's 3D House Tour",
+    description:
+      'Interactive 3-level 3D architectural house tour of Expedito House in Catalunan Grande, Davao City.',
+    images: ['/og-image.jpg'],
   },
 }
 
