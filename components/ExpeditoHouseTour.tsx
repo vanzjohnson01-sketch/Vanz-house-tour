@@ -8,6 +8,7 @@ import {
   EyeOff,
   Pause,
   Play,
+  Sparkles,
   X,
 } from 'lucide-react'
 import { buildExpeditoHouse, BuiltHouse } from '@/lib/house3d/buildHouse'
@@ -21,6 +22,8 @@ import {
   TourPin,
   WALK_NODE_IDS,
 } from '@/lib/tourData'
+import { DemoAction, DemoTrackId } from '@/lib/demoTourData'
+import DemoTourGuide from './DemoTourGuide'
 import GoogleEarthZoom, { EarthAnimMode } from './GoogleEarthZoom'
 import './tour.css'
 
@@ -115,6 +118,9 @@ export default function ExpeditoHouseTour() {
   const [minimapFailed, setMinimapFailed] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
+  const [demoOpen, setDemoOpen] = useState(false)
+  const [demoTrack, setDemoTrack] = useState<DemoTrackId>('full')
+  const [demoPausedByUser, setDemoPausedByUser] = useState(false)
   const [infoOpen, setInfoOpen] = useState(true)
   const [walkDrawerOpen, setWalkDrawerOpen] = useState(false)
   const [uiHidden, setUiHidden] = useState(false)
@@ -201,6 +207,9 @@ export default function ExpeditoHouseTour() {
 
   const walkModeRef = useRef(walkMode)
   walkModeRef.current = walkMode
+
+  const demoOpenRef = useRef(demoOpen)
+  demoOpenRef.current = demoOpen
 
   const activeNode = useMemo(
     () => nodes.find((n) => n.id === activeNodeId) || nodes[1],
@@ -631,6 +640,9 @@ export default function ExpeditoHouseTour() {
       setInfoOpen(false)
       setWalkDrawerOpen(false)
       setInteractCount((c) => c + 1)
+      if (demoOpenRef.current) {
+        setDemoPausedByUser(true)
+      }
     })
     controls.addEventListener('end', () => {
       setDraggingCanvas(false)
@@ -873,6 +885,11 @@ export default function ExpeditoHouseTour() {
         setUiHidden(false)
         return
       }
+      if (demoOpen) {
+        setDemoOpen(false)
+        setDemoPausedByUser(false)
+        return
+      }
       if (helpOpen) {
         setHelpOpen(false)
         return
@@ -940,6 +957,115 @@ export default function ExpeditoHouseTour() {
     }, 650)
   }
 
+  const startGuidedDemo = useCallback(
+    (track: DemoTrackId = 'full') => {
+      clearPendingViewTimers()
+      setEarthMode('hidden')
+      setHelpOpen(false)
+      setGuideOpen(false)
+      setInfoOpen(false)
+      setWalkDrawerOpen(false)
+      setOpenPinId(null)
+      setUiHidden(false)
+      setDemoPausedByUser(false)
+      setDemoTrack(track)
+      setDemoOpen(true)
+    },
+    [clearPendingViewTimers],
+  )
+
+  const handleStartDemoFromCover = () => {
+    if (entryDone || entryDiving) return
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.getVoices()
+      } catch {
+        // ignore
+      }
+    }
+    setEntryDiving(true)
+    setEarthMode('hidden')
+    const cam = cameraRef.current
+    const ctrl = controlsRef.current
+    if (cam && ctrl) {
+      cam.position.set(22.0, 20.5, 25.0)
+      ctrl.target.set(-0.2, 1.8, 0.2)
+      ctrl.update()
+    }
+    startGuidedDemo('full')
+    window.setTimeout(() => {
+      setEntryDone(true)
+    }, 300)
+  }
+
+  const handleExecuteDemoAction = useCallback(
+    (action: DemoAction) => {
+      switch (action.type) {
+        case 'node': {
+          goToNode(action.nodeId, {
+            angleId: action.angleId,
+            forceMedia: action.walkMode === 'media',
+            duration: action.duration,
+          })
+          if (action.walkMode === '3d') {
+            setWalkMode('3d')
+            setActiveClipIdx(null)
+            setClipPlaying(false)
+          }
+          break
+        }
+        case 'cutaway': {
+          applyFloorCutaway(action.level, Boolean(action.adjustCamera))
+          break
+        }
+        case 'camera': {
+          startCameraFlight(action.pos, action.target, action.fov ?? 46, action.duration ?? 1.1)
+          break
+        }
+        case 'orbitPreset': {
+          flyToExteriorPreset(action.preset)
+          break
+        }
+        case 'switch': {
+          setSwitches((prev) => ({ ...prev, [action.id]: action.value }))
+          break
+        }
+        case 'openPin': {
+          setOpenPinId(action.pinId)
+          break
+        }
+        case 'walkDrawer': {
+          setWalkDrawerOpen(action.open)
+          break
+        }
+        case 'angle': {
+          const curNode = nodes.find((n) => n.id === activeNodeRef.current)
+          if (!curNode) break
+          const idx = curNode.angles.findIndex((a) => a.id === action.angleId)
+          if (idx >= 0) {
+            setWalkDrawerOpen(false)
+            setOpenPinId(null)
+            setActiveClipIdx(null)
+            setClipPlaying(false)
+            triggerSlideTransition('next')
+            setAngleByNode((prev) => ({ ...prev, [curNode.id]: idx }))
+            setWalkMode('media')
+            setMediaPan({ x: 0, y: 0 })
+          }
+          break
+        }
+      }
+    },
+    [
+      goToNode,
+      applyFloorCutaway,
+      startCameraFlight,
+      flyToExteriorPreset,
+      nodes,
+      triggerSlideTransition,
+    ],
+  )
+
   const handleEarthZoomInComplete = useCallback(() => {
     clearPendingViewTimers()
     setEarthMode('hidden')
@@ -964,6 +1090,8 @@ export default function ExpeditoHouseTour() {
 
   const handleTriggerEarthZoomOut = useCallback(() => {
     clearPendingViewTimers()
+    setDemoOpen(false)
+    setDemoPausedByUser(false)
     setInfoOpen(false)
     setWalkDrawerOpen(false)
     setUiHidden(false)
@@ -1030,6 +1158,7 @@ export default function ExpeditoHouseTour() {
   }
 
   const handleBackgroundTap = () => {
+    if (demoOpen) return
     if (walkDrawerOpen || openPinId || guideOpen || infoOpen) {
       if (walkDrawerOpen) setWalkDrawerOpen(false)
       if (openPinId) setOpenPinId(null)
@@ -1501,7 +1630,8 @@ export default function ExpeditoHouseTour() {
           Expedito House
         </button>
 
-        {/* Compact Intro/Info Card that auto-collapses into sleek "?" + Eye buttons */}
+        {/* Compact Intro/Info Card that auto-collapses into sleek "?" + Eye buttons (hidden while AI Demo dock occupies top-left) */}
+        {!demoOpen && (
         <div className={`tour-info-anchor ${isWalk ? 'in-walk' : 'in-model'} ${activeNodeId === 1 && cutaway === 'all' ? 'has-orbit' : ''}`}>
           {!infoOpen ? (
             <div className="tour-info-controls">
@@ -1577,6 +1707,7 @@ export default function ExpeditoHouseTour() {
             </header>
           )}
         </div>
+        )}
 
         {/* Top-Center View Tabs */}
         <nav className="tour-tabs" aria-label="Tour view">
@@ -1670,9 +1801,26 @@ export default function ExpeditoHouseTour() {
           </div>
         )}
 
-        {/* Top-Right Controls: How to Use + Tour Guide */}
+        {/* Top-Right Controls: AI Demo + How to Use + Tour Guide */}
         <div className="tour-top-right">
           <div className="tour-top-right-row">
+            <button
+              type="button"
+              className={`tour-demo-pill t-l ${demoOpen ? 'is-active' : ''}`}
+              aria-pressed={demoOpen}
+              title="Start interactive AI voice tutorial and auto-guided house tour"
+              onClick={() => {
+                if (demoOpen) {
+                  setDemoOpen(false)
+                  setDemoPausedByUser(false)
+                } else {
+                  startGuidedDemo('full')
+                }
+              }}
+            >
+              <Sparkles size={13} strokeWidth={2.2} className="tour-demo-pill-ico" aria-hidden="true" />
+              <span>{demoOpen ? 'Assistant On' : 'Assistant'}</span>
+            </button>
             <button
               type="button"
               className="tour-help-pill t-l"
@@ -2250,6 +2398,14 @@ export default function ExpeditoHouseTour() {
 
           <button
             type="button"
+            className="tour-guide-demo-btn t-l"
+            onClick={() => startGuidedDemo('full')}
+          >
+            <Sparkles size={13} strokeWidth={2.2} aria-hidden="true" />
+            <span>Launch Tour Guide Assistant</span>
+          </button>
+          <button
+            type="button"
             className="tour-guide-folder t-l"
             onClick={() => {
               setGuideOpen(false)
@@ -2318,6 +2474,14 @@ export default function ExpeditoHouseTour() {
             <div className="tour-help-footer">
               <button
                 type="button"
+                className="tour-demo-modal-btn t-l"
+                onClick={() => startGuidedDemo('full')}
+              >
+                <Sparkles size={13} strokeWidth={2.2} aria-hidden="true" />
+                <span>Start Tour Guide Assistant</span>
+              </button>
+              <button
+                type="button"
                 className="tour-guide-cta t-l"
                 onClick={() => setHelpOpen(false)}
               >
@@ -2326,6 +2490,25 @@ export default function ExpeditoHouseTour() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Interactive AI Voice Tutorial & Auto-Guided House Walkthrough */}
+      {entryDone && !uiHidden && earthMode === 'hidden' && (
+        <DemoTourGuide
+          open={demoOpen}
+          track={demoTrack}
+          pausedByUser={demoPausedByUser}
+          onTrackChange={(t) => {
+            setDemoPausedByUser(false)
+            setDemoTrack(t)
+          }}
+          onClose={() => {
+            setDemoOpen(false)
+            setDemoPausedByUser(false)
+          }}
+          onResumeManualPause={() => setDemoPausedByUser(false)}
+          onExecuteAction={handleExecuteDemoAction}
+        />
       )}
 
       {/* Cinematic Google Maps / Google Earth Zoom-In & Zoom-Out Overlay */}
@@ -2392,6 +2575,14 @@ export default function ExpeditoHouseTour() {
                   onClick={handleAndrewTrigger}
                 >
                   House Tour
+                </button>
+                <button
+                  type="button"
+                  className="tour-demo-entry-btn"
+                  onClick={handleStartDemoFromCover}
+                >
+                  <Sparkles size={13} strokeWidth={2.2} aria-hidden="true" />
+                  <span>Tour Guide Assistant</span>
                 </button>
                 <button
                   type="button"
