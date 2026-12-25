@@ -1808,7 +1808,8 @@ export default function ExpeditoHouseTour() {
               type="button"
               className={`tour-demo-pill t-l ${demoOpen ? 'is-active' : ''}`}
               aria-pressed={demoOpen}
-              title="Start interactive AI voice tutorial and auto-guided house tour"
+              aria-label={demoOpen ? 'Turn off Tour Guide Assistant' : 'Open Tour Guide Assistant'}
+              title="Tour Guide Assistant"
               onClick={() => {
                 if (demoOpen) {
                   setDemoOpen(false)
@@ -1818,8 +1819,8 @@ export default function ExpeditoHouseTour() {
                 }
               }}
             >
-              <Sparkles size={13} strokeWidth={2.2} className="tour-demo-pill-ico" aria-hidden="true" />
-              <span>{demoOpen ? 'Assistant On' : 'Assistant'}</span>
+              <Sparkles size={12} strokeWidth={2.2} className="tour-demo-pill-ico" aria-hidden="true" />
+              <span className="tour-demo-pill-label">Assistant</span>
             </button>
             <button
               type="button"
