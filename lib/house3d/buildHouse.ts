@@ -331,12 +331,86 @@ export function buildExpeditoHouse(): BuiltHouse {
   site.add(eastSideLight)
   porchLights.push(eastSideLight)
 
-  addBox(site, 0.22, 2.5, 10.2, -6.45, 1.25, -0.3, M.concrete)
-  // West perimeter coping cap & side architectural sconces illuminating the Dirty Kitchen & West elevation
-  addBox(site, 0.3, 0.1, 10.3, -6.45, 2.54, -0.3, M.darkSteel)
-  for (const sz of [2.2, -2.4]) {
-    addBox(site, 0.14, 0.34, 0.14, -6.58, 2.05, sz, M.darkSteel)
-    const westGlow = addBox(site, 0.12, 0.22, 0.1, -6.62, 2.05, sz, porchGlowMat, false, false)
+  // West Perimeter Elevation (matched to IMG_5475.MOV):
+  // 1) Front-Left Porch Side Fence Bay (Z = +2.18..+4.80): concrete knee wall + open black-steel & 5-plank wood-slat fence + corrugated upper privacy screen
+  const pvcOrangeMat = new THREE.MeshStandardMaterial({
+    color: 0xd95a2b,
+    roughness: 0.48,
+    metalness: 0.05,
+  })
+  const dirtyCorrugatedMat = new THREE.MeshStandardMaterial({
+    color: 0xbcc8a6,
+    roughness: 0.56,
+    metalness: 0.28,
+  })
+  // Porch side concrete knee wall & rear porch concrete pillar
+  addBox(site, 0.22, 0.65, 2.62, -6.32, 0.32, 3.49, M.concrete)
+  addBox(site, 0.32, 2.15, 0.32, -6.32, 1.07, 2.18, M.concrete)
+  // Hollow black-steel outer frame & inner stiles (Z = 2.34..4.64, Y = 0.66..1.98)
+  addBox(site, 0.07, 0.08, 2.30, -6.32, 1.94, 3.49, M.darkSteel) // top rail
+  addBox(site, 0.07, 0.08, 2.30, -6.32, 0.70, 3.49, M.darkSteel) // bottom rail
+  addBox(site, 0.07, 1.32, 0.07, -6.32, 1.32, 2.38, M.darkSteel) // north end stile
+  addBox(site, 0.07, 1.32, 0.07, -6.32, 1.32, 4.60, M.darkSteel) // south end stile
+  addBox(site, 0.06, 1.24, 0.06, -6.32, 1.32, 2.74, M.darkSteel) // north inner stile
+  addBox(site, 0.06, 1.24, 0.06, -6.32, 1.32, 4.24, M.darkSteel) // south inner stile
+  // 5 horizontal brown wood-slat planks matching front street fence & IMG_5475.MOV
+  for (let s = 0; s < 5; s++) {
+    addBox(site, 0.09, 0.18, 1.46, -6.32, 0.84 + s * 0.24, 3.49, M.woodSlat)
+  }
+  // Open vertical steel security bars flanking both ends of the wood planks
+  for (const bz of [2.47, 2.56, 2.65, 4.33, 4.42, 4.51]) {
+    addBox(site, 0.032, 1.22, 0.032, -6.32, 1.32, bz, M.darkSteel)
+  }
+  // Upper dark corrugated translucent privacy screen (Y = 2.07..2.89)
+  addBox(site, 0.06, 0.82, 2.62, -6.32, 2.48, 3.49, M.frostedGlass, false, false)
+  addBox(site, 0.08, 0.05, 2.64, -6.32, 2.07, 3.49, M.darkSteel)
+  addBox(site, 0.08, 0.05, 2.64, -6.32, 2.89, 3.49, M.darkSteel)
+  for (let rz = 2.35; rz <= 4.65; rz += 0.28) {
+    addBox(site, 0.03, 0.80, 0.025, -6.35, 2.48, rz, M.darkSteel)
+  }
+  // Front-left corner orange PVC rainwater downspout & CCTV camera (from IMG_5475.MOV)
+  addCyl(site, 0.048, 0.048, 2.92, -6.49, 1.46, 4.78, pvcOrangeMat, 10)
+  for (const cy of [0.65, 1.55, 2.35]) {
+    addBox(site, 0.12, 0.04, 0.12, -6.47, cy, 4.78, M.darkSteel)
+  }
+  addBox(site, 0.18, 0.04, 0.05, -6.52, 2.86, 4.92, M.darkSteel) // CCTV bracket
+  addBox(site, 0.14, 0.09, 0.10, -6.62, 2.82, 4.92, M.whiteCabinet) // CCTV housing
+
+  // 2) West Dirty Kitchen Wall (Z = -3.45..+2.05): concrete counter base + pale-green corrugated metal enclosure + open wire-mesh vent screen
+  addBox(site, 0.22, 0.96, 5.63, -6.38, 0.48, -0.635, M.concrete)
+  // Front & rear vertical pale-green corrugated metal panels
+  addBox(site, 0.08, 1.92, 1.02, -6.45, 1.88, 1.54, dirtyCorrugatedMat)
+  addBox(site, 0.08, 0.60, 2.70, -6.45, 1.22, -0.32, dirtyCorrugatedMat)
+  addBox(site, 0.08, 1.92, 1.80, -6.45, 1.88, -2.55, dirtyCorrugatedMat)
+  // Horizontal steel framing ribs on corrugated enclosure
+  addBox(site, 0.11, 0.05, 5.48, -6.45, 0.94, -0.71, M.darkSteel)
+  addBox(site, 0.11, 0.05, 5.48, -6.45, 1.52, -0.71, M.darkSteel)
+  addBox(site, 0.11, 0.05, 5.48, -6.45, 2.42, -0.71, M.darkSteel)
+  addBox(site, 0.11, 0.05, 5.48, -6.45, 2.84, -0.71, M.darkSteel)
+  // Open wire-mesh ventilation grille window over dirty kitchen sink & water station (Z = -1.65..+1.05, Y = 1.52..2.42)
+  for (let mz = -1.55; mz <= 0.95; mz += 0.25) {
+    addBox(site, 0.025, 0.90, 0.025, -6.43, 1.97, mz, M.darkSteel)
+  }
+  for (const my of [1.74, 1.97, 2.20]) {
+    addBox(site, 0.025, 0.025, 2.68, -6.43, my, -0.30, M.darkSteel)
+  }
+  // Upper vertical wood-slat screen & sloped corrugated eave along dirty kitchen
+  addBox(site, 0.08, 0.42, 4.46, -6.42, 2.63, -1.22, M.woodSlat)
+  addBox(site, 0.36, 0.07, 5.65, -6.48, 2.88, -0.64, M.corrugatedRoof)
+  // Exposed orange PVC drain stubs on lower dirty kitchen concrete wall (from IMG_5475.MOV)
+  for (const py of [0.46, 0.64]) {
+    const drainStub = addCyl(site, 0.038, 0.038, 0.22, -6.56, py, -1.25, pvcOrangeMat, 8)
+    drainStub.rotation.z = Math.PI / 2
+  }
+
+  // 3) Rear West Outdoor Service CR Solid Concrete Wall (Z = -5.40..-3.45)
+  addBox(site, 0.22, 2.85, 1.95, -6.38, 1.425, -4.425, M.concrete)
+  addBox(site, 0.30, 0.10, 2.02, -6.38, 2.88, -4.425, M.darkSteel)
+
+  // Side architectural sconces mounted cleanly on solid West concrete pillars/walls
+  for (const sz of [2.18, -3.65]) {
+    addBox(site, 0.14, 0.34, 0.14, -6.54, 1.95, sz, M.darkSteel)
+    const westGlow = addBox(site, 0.12, 0.22, 0.1, -6.58, 1.95, sz, porchGlowMat, false, false)
     westGlow.castShadow = false
   }
   const westSideLight = new THREE.PointLight(0xffcb7d, 1.35, 11.5, 1.5)
@@ -440,7 +514,7 @@ export function buildExpeditoHouse(): BuiltHouse {
   // =========================================================================
   // --- 3A. Floor Slabs (matched by room material) ---
   addBox(ground, 4.4, 0.16, 2.65, 3.8, -0.02, 3.48, M.mosaicCarport, false, true)     // SE Carport
-  addBox(ground, 7.6, 0.16, 2.65, -2.2, -0.02, 3.48, M.terracottaFloor, false, true) // Full-width Porch / Lanai
+  addBox(ground, 8.0, 0.16, 2.65, -2.4, -0.02, 3.48, M.terracottaFloor, false, true) // Full-width Porch / Lanai meeting West fence
   addBox(ground, 1.8, 0.16, 7.45, -5.5, -0.02, -1.55, M.concrete, false, true)       // West Dirty Kitchen + Outdoor CR
   addBox(ground, 6.2, 0.16, 3.45, -1.5, 0.02, 0.48, M.oakFloor, false, true)         // Living Room
   addBox(ground, 2.0, 0.16, 2.85, 2.6, 0.02, 0.78, M.oakFloor, false, true)          // Entry Foyer / Altar
@@ -558,10 +632,36 @@ export function buildExpeditoHouse(): BuiltHouse {
   ceilingLights.push(foyerLight)
 
   // Under-Stair Powder Room (East of Foyer: X = 3.6..6.0, Z = -0.6..2.2)
-  addBox(ground, 0.16, 2.9, 2.8, 3.62, 1.48, 0.8, M.yellowWall)
+  // West yellow wall split around the Foyer -> Under-Stair Powder Room doorway (Z = 0.37..1.23)
+  addBox(ground, 0.16, 2.9, 0.97, 3.62, 1.48, -0.115, M.yellowWall) // North wall segment
+  addBox(ground, 0.16, 2.9, 0.97, 3.62, 1.48, 1.715, M.yellowWall)  // South wall segment
+  addBox(ground, 0.16, 0.7, 0.86, 3.62, 2.58, 0.8, M.yellowWall)    // Header above doorway
+  // Dark mahogany door frame (jambs, head casing & threshold)
+  addBox(ground, 0.22, 2.1, 0.07, 3.62, 1.13, 0.405, M.mahogany)    // North jamb
+  addBox(ground, 0.22, 2.1, 0.07, 3.62, 1.13, 1.195, M.mahogany)    // South jamb
+  addBox(ground, 0.22, 0.07, 0.86, 3.62, 2.215, 0.8, M.mahogany)    // Top head casing
+  addBox(ground, 0.18, 0.015, 0.72, 3.62, 0.105, 0.8, M.mahogany)   // Threshold
+  // Paneled mahogany door leaf with dual-sided lever handles (hinged at North jamb, slightly ajar inward)
+  const powderDoorPivot = new THREE.Group()
+  powderDoorPivot.position.set(3.62, 0.11, 0.44)
+  powderDoorPivot.rotation.y = 0.38 // gently ajar inward into the powder room
+  addBox(powderDoorPivot, 0.06, 2.07, 0.72, 0, 1.035, 0.36, M.mahogany)   // Main door leaf
+  addBox(powderDoorPivot, 0.074, 0.84, 0.48, 0, 1.49, 0.36, M.woodCeiling) // Upper wood panel
+  addBox(powderDoorPivot, 0.074, 0.7, 0.48, 0, 0.54, 0.36, M.woodCeiling)  // Lower wood panel
+  // Foyer-side & interior-side lever handles
+  for (const side of [-1, 1]) {
+    addBox(powderDoorPivot, 0.014, 0.18, 0.045, side * 0.037, 0.98, 0.62, M.darkSteel)
+    addBox(powderDoorPivot, 0.036, 0.022, 0.022, side * 0.062, 0.98, 0.62, M.gold)
+    addBox(powderDoorPivot, 0.018, 0.022, 0.11, side * 0.089, 0.98, 0.575, M.gold)
+  }
+  ground.add(powderDoorPivot)
   addBox(ground, 2.35, 2.9, 0.16, 4.82, 1.48, -0.62, M.yellowWall)
   addToilet(ground, 4.85, 0.08, -0.15, 0, M)
   addPedestalSink(ground, 4.05, 0.08, -0.25, 0, M)
+  const powderLight = new THREE.PointLight(0xffcb78, 1.15, 6.0, 1.5)
+  powderLight.position.set(4.65, 2.2, 0.35)
+  ground.add(powderLight)
+  ceilingLights.push(powderLight)
 
   // --- 3E. Living Room (X = -4.6..+1.6, Z = -1.2..+2.2) ---
   // West Stone-Brick Accent Wall + Window + Carved Wood Frieze Valance
@@ -964,8 +1064,9 @@ export function buildExpeditoHouse(): BuiltHouse {
   // Ground-floor front corrugated metal roof visible from 2F Gallery windows!
   const porchRoof = addBox(roof, 12.6, 0.22, 3.0, -0.1, 3.12, 3.62, M.corrugatedRoof)
   porchRoof.rotation.x = 0.05
-  // Dark front fascia trim matching exterior-main.jpg
+  // Dark front & West corner fascia trim matching exterior-main.jpg & IMG_5475.MOV
   addBox(roof, 12.7, 0.34, 0.16, -0.1, 3.04, 5.06, M.roofDark)
+  addBox(roof, 0.16, 0.34, 3.02, -6.42, 3.04, 3.63, M.roofDark)
   // Main 2F upper sloped roof over 2F Gallery + 2F Loft Studio + 2F Bath
   const mainRoof = addBox(roof, 7.8, 0.24, 8.2, 2.4, 6.18, -1.2, M.roofDark)
   mainRoof.rotation.x = -0.05
