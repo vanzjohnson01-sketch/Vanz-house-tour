@@ -1,11 +1,21 @@
 'use client'
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import {
+  ArrowLeft,
   Eye,
   EyeOff,
+  Info,
   Pause,
   Play,
   Sparkles,
@@ -22,10 +32,35 @@ import {
   TourPin,
   WALK_NODE_IDS,
 } from '@/lib/tourData'
+import { ROOM_SHORTCUTS, RoomShortcutSlug } from '@/lib/mediaArchive'
 import { DemoAction, DemoTrackId } from '@/lib/demoTourData'
 import DemoTourGuide from './DemoTourGuide'
 import GoogleEarthZoom, { EarthAnimMode } from './GoogleEarthZoom'
 import './tour.css'
+
+export interface ExpeditoTourHandle {
+  flyToRoom: (slug: RoomShortcutSlug) => void
+  flyToNode: (nodeId: number) => void
+  stepRoom: (delta: -1 | 1) => void
+  toggleDayTwilight: () => void
+  toggleUiHidden: () => boolean
+  closeTopOverlay: () => boolean
+  loadCustomFiles: (fileList: FileList | null) => void
+  getState: () => { uiHidden: boolean; isTwilight: boolean; activeNodeId: number }
+}
+
+export interface ExpeditoHouseTourProps {
+  embedded?: boolean
+  active?: boolean
+  exitingToMedia?: boolean
+  photoCount?: number
+  videoCount?: number
+  onReturnToArchive?: (section?: 'hero' | 'photos' | 'videos' | 'rooms') => void
+  onRoomChange?: (slug: RoomShortcutSlug | '3d' | 'plan') => void
+  onNotify?: (message: string) => void
+  onUiHiddenChange?: (hidden: boolean) => void
+  onEarthActiveChange?: (active: boolean) => void
+}
 
 // =========================================================================
 // 1. CONFIG & VIEW PRESETS
@@ -95,9 +130,42 @@ function formatTime(sec: number) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
-export default function ExpeditoHouseTour() {
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || !window.matchMedia) return false
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+const NODE_TO_SLUG: Record<number, RoomShortcutSlug | '3d' | 'plan'> = {
+  0: 'plan',
+  1: '3d',
+  2: 'exterior',
+  3: 'porch',
+  4: 'foyer',
+  5: 'living',
+  6: 'kitchen',
+  7: 'master',
+  8: 'loft',
+  9: 'balcony',
+}
+
+const ExpeditoHouseTour = forwardRef<ExpeditoTourHandle, ExpeditoHouseTourProps>(
+  function ExpeditoHouseTour(
+    {
+      embedded = false,
+      active = true,
+      exitingToMedia = false,
+      photoCount = 37,
+      videoCount = 18,
+      onReturnToArchive,
+      onRoomChange,
+      onNotify,
+      onUiHiddenChange,
+      onEarthActiveChange,
+    },
+    ref,
+  ) {
   const [nodes, setNodes] = useState<TourNode[]>(TOUR_NODES)
-  const [entryDone, setEntryDone] = useState(false)
+  const [entryDone, setEntryDone] = useState(embedded)
   const [entryDiving, setEntryDiving] = useState(false)
   const [loadPct, setLoadPct] = useState(18)
   const [sceneReady, setSceneReady] = useState(false)
@@ -121,7 +189,7 @@ export default function ExpeditoHouseTour() {
   const [demoOpen, setDemoOpen] = useState(false)
   const [demoTrack, setDemoTrack] = useState<DemoTrackId>('full')
   const [demoPausedByUser, setDemoPausedByUser] = useState(false)
-  const [infoOpen, setInfoOpen] = useState(true)
+  const [infoOpen, setInfoOpen] = useState(!embedded)
   const [walkDrawerOpen, setWalkDrawerOpen] = useState(false)
   const [uiHidden, setUiHidden] = useState(false)
   const [chipsFade, setChipsFade] = useState<{ left: boolean; right: boolean }>({
@@ -175,7 +243,7 @@ export default function ExpeditoHouseTour() {
   const controlsRef = useRef<OrbitControls | null>(null)
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null)
 
-  // Camera flight target ref (silky quintic eased camera glides with subtle arc)
+  // Camera flight target ref (curved arc cubic ease-in-out with gentle dolly-out + FOV pulse)
   const flightRef = useRef<{
     active: boolean
     elapsed: number
@@ -184,10 +252,26 @@ export default function ExpeditoHouseTour() {
     toPos: THREE.Vector3
     fromTarget: THREE.Vector3
     toTarget: THREE.Vector3
+    dollyOffset: THREE.Vector3
     fromFov: number
     toFov: number
+    fovPulse: number
     arcHeight: number
   } | null>(null)
+
+  const activeRenderRef = useRef(active || exitingToMedia)
+  activeRenderRef.current = active || exitingToMedia
+
+  const activePropRef = useRef(active)
+  activePropRef.current = active
+
+  useEffect(() => {
+    onUiHiddenChange?.(uiHidden)
+  }, [uiHidden, onUiHiddenChange])
+
+  useEffect(() => {
+    onEarthActiveChange?.(earthMode !== 'hidden')
+  }, [earthMode, onEarthActiveChange])
 
   const switchesRef = useRef(switches)
   switchesRef.current = switches
@@ -278,25 +362,46 @@ export default function ExpeditoHouseTour() {
       toPos: [number, number, number],
       toTarget: [number, number, number],
       toFov = 46,
-      duration = 1.15,
+      duration = 1.05,
     ) => {
       const cam = cameraRef.current
       const ctrl = controlsRef.current
       if (!cam || !ctrl) return
+      const reduced = prefersReducedMotion()
       const targetPos = new THREE.Vector3(...toPos)
+      const targetLook = new THREE.Vector3(...toTarget)
       const dist = cam.position.distanceTo(targetPos)
-      // Gentle cinematic arc lift on wider moves; flat glide on short interior moves
-      const arcHeight = Math.min(2.2, Math.max(0, (dist - 3.5) * 0.11))
+      // Gentle cinematic elevation arc & subtle dolly-out mid-flight (disabled for reduced motion)
+      const arcHeight = reduced ? 0 : Math.min(2.4, Math.max(0.35, dist * 0.13))
+      const dollyDir = new THREE.Vector3()
+        .subVectors(cam.position, ctrl.target)
+        .add(new THREE.Vector3().subVectors(targetPos, targetLook))
+      if (dollyDir.lengthSq() > 0.001) {
+        dollyDir.normalize()
+      } else {
+        dollyDir.set(0, 0.35, 1).normalize()
+      }
+      const dollyMag = reduced ? 0 : Math.min(2.2, Math.max(0.35, dist * 0.12))
+      const dollyOffset = dollyDir.multiplyScalar(dollyMag)
+      // Smooth +4° FOV pulse mid-flight, settling cleanly back on arrival
+      const fovPulse = reduced ? 0 : dist > 1.2 ? 4.0 : 1.5
+      // Clamp flight duration to ~0.9s–1.2s (or 0.2s for reduced motion)
+      const effectiveDuration = reduced ? 0.2 : Math.max(0.9, Math.min(1.2, duration))
+
+      // Temporarily disable damping velocity carry-over during programmatic flight
+      ctrl.enableDamping = false
       flightRef.current = {
         active: true,
         elapsed: 0,
-        duration,
+        duration: effectiveDuration,
         fromPos: cam.position.clone(),
         toPos: targetPos,
         fromTarget: ctrl.target.clone(),
-        toTarget: new THREE.Vector3(...toTarget),
+        toTarget: targetLook,
+        dollyOffset,
         fromFov: cam.fov,
         toFov,
+        fovPulse,
         arcHeight,
       }
     },
@@ -427,7 +532,7 @@ export default function ExpeditoHouseTour() {
       }
 
       setCutaway(target.defaultCutaway)
-      houseRef.current?.applyCutaway(target.defaultCutaway)
+      houseRef.current?.applyCutaway(target.defaultCutaway, prefersReducedMotion())
 
       // Update OrbitControls limits so interior rooms allow free 360 look without clamping
       const ctrl = controlsRef.current
@@ -443,14 +548,19 @@ export default function ExpeditoHouseTour() {
         }
       }
 
+      const mappedSlug = NODE_TO_SLUG[targetId]
+      if (mappedSlug) {
+        onRoomChange?.(mappedSlug)
+      }
+
       startCameraFlight(
         target.camera3d.pos,
         target.camera3d.target,
         target.camera3d.fov || 48,
-        opts?.duration ?? (targetId < 2 ? 1.0 : 1.15),
+        opts?.duration ?? (targetId < 2 ? 0.98 : 1.08),
       )
     },
-    [nodes, startCameraFlight, triggerSlideTransition, clearPendingViewTimers],
+    [nodes, startCameraFlight, triggerSlideTransition, clearPendingViewTimers, onRoomChange],
   )
 
   const stepGallerySlide = useCallback(
@@ -588,8 +698,12 @@ export default function ExpeditoHouseTour() {
       0.1,
       240,
     )
-    // Start high above for the Google Earth / drone-drop entry push-in
-    camera.position.set(26, 26, 32)
+    // Start in dollhouse framing when embedded, or high drone-drop for standalone cover
+    if (embedded) {
+      camera.position.set(14.8, 12.6, 17.4)
+    } else {
+      camera.position.set(26, 26, 32)
+    }
     cameraRef.current = camera
 
     // =========================================================================
@@ -634,7 +748,10 @@ export default function ExpeditoHouseTour() {
     controlsRef.current = controls
 
     controls.addEventListener('start', () => {
-      flightRef.current = null
+      if (flightRef.current) {
+        flightRef.current = null
+        controls.enableDamping = true
+      }
       setDraggingCanvas(true)
       setOrbitPreset(null)
       setInfoOpen(false)
@@ -709,7 +826,7 @@ export default function ExpeditoHouseTour() {
 
     // Build full 3-level Expedito House architectural model
     const built = buildExpeditoHouse()
-    built.applyCutaway('all', true)
+    built.applyCutaway(embedded ? 'cutaway' : 'all', true)
     scene.add(built.root)
     houseRef.current = built
     setLoadPct(76)
@@ -728,7 +845,10 @@ export default function ExpeditoHouseTour() {
 
     const animate = (now: number) => {
       rafId = requestAnimationFrame(animate)
-      if (contextLost) return
+      if (contextLost || !activeRenderRef.current) {
+        lastT = now
+        return
+      }
       const dt = Math.min(0.05, (now - lastT) / 1000)
       lastT = now
 
@@ -768,27 +888,40 @@ export default function ExpeditoHouseTour() {
       // Update live 3D lights, floor slicing lift/fade, fans, breeze trees, sun shades, and gate
       built.updateAnimation(dt, w, tw)
 
-      // Smooth quintic eased camera flight interpolation with subtle arc
+      // Smooth curved-arc cubic ease-in-out camera flight with gentle dolly-out & +4° FOV pulse
       const fl = flightRef.current
       if (fl && fl.active) {
         fl.elapsed += dt
         const raw = Math.min(1, fl.elapsed / fl.duration)
+        // Cubic ease-in-out
         const ease =
-          raw < 0.5
-            ? 16 * raw * raw * raw * raw * raw
-            : 1 - Math.pow(-2 * raw + 2, 5) / 2
+          raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2
+        const arcBell = Math.sin(ease * Math.PI)
+
         camera.position.lerpVectors(fl.fromPos, fl.toPos, ease)
         if (fl.arcHeight > 0.01) {
-          camera.position.y += Math.sin(ease * Math.PI) * fl.arcHeight
+          camera.position.y += arcBell * fl.arcHeight
         }
+        if (fl.dollyOffset.lengthSq() > 0.0001) {
+          camera.position.addScaledVector(fl.dollyOffset, arcBell)
+        }
+
         controls.target.lerpVectors(fl.fromTarget, fl.toTarget, ease)
-        camera.fov = fl.fromFov + (fl.toFov - fl.fromFov) * ease
+        const baseFov = fl.fromFov + (fl.toFov - fl.fromFov) * ease
+        camera.fov = baseFov + arcBell * fl.fovPulse
         camera.updateProjectionMatrix()
         camera.lookAt(controls.target)
+
         if (raw >= 1) {
+          camera.position.copy(fl.toPos)
+          controls.target.copy(fl.toTarget)
+          camera.fov = fl.toFov
+          camera.updateProjectionMatrix()
           fl.active = false
           flightRef.current = null
+          // Re-sync OrbitControls cleanly with zero snapping or residual damping jitter
           controls.update()
+          controls.enableDamping = true
         }
       } else {
         controls.update()
@@ -870,9 +1003,10 @@ export default function ExpeditoHouseTour() {
     }
   }, [])
 
-  // Keyboard navigation: WASD / Arrows to walk rooms or flip photo slides, Escape to close
+  // Keyboard navigation when standalone (when embedded, the shared Showcase router handles unified shortcuts)
   const keyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {})
   keyHandlerRef.current = (e: KeyboardEvent) => {
+    if (embedded) return
     if (!entryDone) {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault()
@@ -1320,15 +1454,166 @@ export default function ExpeditoHouseTour() {
           ? 'fade-right'
           : ''
 
+  const flyToRoomSlug = useCallback(
+    (slug: RoomShortcutSlug) => {
+      const def = ROOM_SHORTCUTS.find((r) => r.slug === slug)
+      if (!def) return
+      setEntryDone(true)
+      setWalkMode('3d')
+      goToNode(def.nodeId, { duration: 1.08 })
+      if (def.cutawayOverride) {
+        setCutaway(def.cutawayOverride)
+        houseRef.current?.applyCutaway(def.cutawayOverride, prefersReducedMotion())
+      }
+      if (def.cameraOverride) {
+        startCameraFlight(
+          def.cameraOverride.pos,
+          def.cameraOverride.target,
+          def.cameraOverride.fov,
+          1.12,
+        )
+      }
+      onRoomChange?.(slug)
+    },
+    [goToNode, startCameraFlight, onRoomChange],
+  )
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      flyToRoom: (slug: RoomShortcutSlug) => {
+        flyToRoomSlug(slug)
+      },
+      flyToNode: (nodeId: number) => {
+        setEntryDone(true)
+        setWalkMode('3d')
+        goToNode(nodeId, { duration: 0.98 })
+      },
+      stepRoom: (delta: -1 | 1) => {
+        if (showRealMedia) {
+          stepGallerySlide(delta)
+          return
+        }
+        setInteractCount((c) => c + 1)
+        const cur = activeNodeRef.current
+        if (cur < 2) {
+          goToNode(delta > 0 ? 2 : 9, { dir: delta > 0 ? 'next' : 'prev' })
+          return
+        }
+        const nextId =
+          delta > 0 ? (cur >= 9 ? 2 : cur + 1) : cur <= 2 ? 9 : cur - 1
+        goToNode(nextId, { dir: delta > 0 ? 'next' : 'prev' })
+        const room = nodes.find((n) => n.id === nextId)
+        if (room) onNotify?.(room.name)
+      },
+      toggleDayTwilight: () => {
+        setSwitches((prev) => {
+          const nextVal = !prev.curtains
+          onNotify?.(nextVal ? 'Twilight Lighting · 3000K Warm Glow' : 'Studio Daylight')
+          return { ...prev, curtains: nextVal }
+        })
+      },
+      toggleUiHidden: () => {
+        let nextVal = false
+        setUiHidden((prev) => {
+          nextVal = !prev
+          return nextVal
+        })
+        return nextVal
+      },
+      closeTopOverlay: () => {
+        if (uiHidden) {
+          setUiHidden(false)
+          return true
+        }
+        if (demoOpen) {
+          setDemoOpen(false)
+          setDemoPausedByUser(false)
+          return true
+        }
+        if (helpOpen) {
+          setHelpOpen(false)
+          return true
+        }
+        if (earthMode !== 'hidden') {
+          clearPendingViewTimers()
+          setEarthMode('hidden')
+          return true
+        }
+        if (walkDrawerOpen) {
+          setWalkDrawerOpen(false)
+          return true
+        }
+        if (guideOpen) {
+          setGuideOpen(false)
+          return true
+        }
+        if (openPinId) {
+          setOpenPinId(null)
+          return true
+        }
+        if (activeClipIdx !== null) {
+          triggerSlideTransition('fade')
+          setActiveClipIdx(null)
+          setClipPlaying(false)
+          return true
+        }
+        if (activeNodeId !== 1) {
+          goToNode(1)
+          return true
+        }
+        return false
+      },
+      loadCustomFiles: (fileList: FileList | null) => {
+        handleFilesSelected(fileList)
+      },
+      getState: () => ({
+        uiHidden,
+        isTwilight: switchesRef.current.curtains,
+        activeNodeId: activeNodeRef.current,
+      }),
+    }),
+    [
+      flyToRoomSlug,
+      goToNode,
+      showRealMedia,
+      stepGallerySlide,
+      nodes,
+      onNotify,
+      uiHidden,
+      demoOpen,
+      helpOpen,
+      earthMode,
+      clearPendingViewTimers,
+      walkDrawerOpen,
+      guideOpen,
+      openPinId,
+      activeClipIdx,
+      triggerSlideTransition,
+      activeNodeId,
+    ],
+  )
+
   return (
     <div
-      className={`tour-root ${switches.curtains ? 'is-twilight' : 'is-daylight'} mode-${viewModeKey} ${uiHidden ? 'is-ui-hidden' : ''}`}
+      className={`tour-root ${switches.curtains ? 'is-twilight' : 'is-daylight'} mode-${viewModeKey} ${uiHidden ? 'is-ui-hidden' : ''} ${
+        embedded
+          ? exitingToMedia
+            ? 'is-exiting-media'
+            : active
+              ? 'is-embedded-active'
+              : 'is-embedded-hidden'
+          : ''
+      }`}
+      aria-hidden={embedded && !active}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault()
         handleFilesSelected(e.dataTransfer.files)
       }}
     >
+      {/* Soft dim scrim shown during seamless 3D -> Photos/Videos exit transition */}
+      {embedded && <div className="tour-exit-dim" aria-hidden="true" />}
       {/* Layer 1: Full-Viewport Real-Time Three.js 3D Architectural Canvas */}
       <div
         ref={mountRef}
@@ -1620,15 +1905,45 @@ export default function ExpeditoHouseTour() {
 
       {/* Layer 3: Warm Architectural Studio Smoked-Glass Interface */}
       <div className={`tour-ui ${uiHidden ? 'is-hidden' : ''}`}>
-        {/* Top-Left Logo + Auto-Collapsing Compact Info Card / "?" & Hide-UI Eye Buttons */}
-        <button
-          type="button"
-          className="tour-logo t-d"
-          onClick={() => goToNode(1)}
-          aria-label="Expedito House — return to 3D model"
-        >
-          Expedito House
-        </button>
+        {/* Top-Left Logo + Archive/Media Return Pills when integrated */}
+        {onReturnToArchive ? (
+          <div className="tour-archive-nav">
+            <button
+              type="button"
+              className="tour-archive-back t-l"
+              onClick={() => onReturnToArchive('hero')}
+              aria-label="Return to Expedito House editorial overview"
+            >
+              <ArrowLeft size={13} strokeWidth={2.2} aria-hidden="true" />
+              <span>Archive</span>
+            </button>
+            <button
+              type="button"
+              className="tour-archive-pill t-l"
+              onClick={() => onReturnToArchive('photos')}
+              title="Jump to All 37 Real Photos (P)"
+            >
+              Photos ({photoCount})
+            </button>
+            <button
+              type="button"
+              className="tour-archive-pill t-l"
+              onClick={() => onReturnToArchive('videos')}
+              title="Jump to All 18 Walkthrough Videos (V)"
+            >
+              Videos ({videoCount})
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="tour-logo t-d"
+            onClick={() => goToNode(1)}
+            aria-label="Expedito House — return to 3D model"
+          >
+            Expedito House
+          </button>
+        )}
 
         {/* Compact Intro/Info Card that auto-collapses into sleek "?" + Eye buttons (hidden while AI Demo dock occupies top-left) */}
         {!demoOpen && (
@@ -1640,13 +1955,13 @@ export default function ExpeditoHouseTour() {
                 className="tour-info-btn"
                 aria-label={`Show info for ${activeNode.heading}`}
                 aria-expanded={false}
-                title="Architecture info"
+                title="Room architecture info"
                 onClick={() => {
                   setWalkDrawerOpen(false)
                   setInfoOpen(true)
                 }}
               >
-                <span aria-hidden="true">?</span>
+                <Info size={15} strokeWidth={2.2} aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -2466,9 +2781,12 @@ export default function ExpeditoHouseTour() {
             <div className="tour-help-shortcuts">
               <span className="tour-help-sc-label t-l">Shortcuts</span>
               <div className="tour-help-sc-list">
-                <span><kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd> Next/Prev room</span>
-                <span><kbd>A</kbd>/<kbd>D</kbd> or <kbd>←</kbd>/<kbd>→</kbd> Flip real photos</span>
-                <span><kbd>Esc</kbd> Back to 3D View</span>
+                <span><kbd>1</kbd>–<kbd>9</kbd> Rooms</span>
+                <span><kbd>P</kbd> Photos (37)</span>
+                <span><kbd>V</kbd> Videos (18)</span>
+                <span><kbd>H</kbd> Hide / Show UI</span>
+                <span><kbd>←</kbd>/<kbd>→</kbd> Prev / Next</span>
+                <span><kbd>Esc</kbd> Close</span>
               </div>
             </div>
 
@@ -2614,4 +2932,6 @@ export default function ExpeditoHouseTour() {
       />
     </div>
   )
-}
+})
+
+export default ExpeditoHouseTour

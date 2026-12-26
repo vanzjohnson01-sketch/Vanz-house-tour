@@ -1,5 +1,5 @@
-import ExpeditoHouseTour from '@/components/ExpeditoHouseTour'
+import ExpeditoShowcaseApp from '@/components/ExpeditoShowcaseApp'
 
 export default function Page() {
-  return <ExpeditoHouseTour />
+  return <ExpeditoShowcaseApp />
 }
