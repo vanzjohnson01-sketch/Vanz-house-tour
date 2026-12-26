@@ -33,6 +33,22 @@ import './showcase.css'
 type ActiveSection = 'hero' | 'photos' | 'videos' | 'rooms'
 type ViewMode = 'archive' | '3d'
 type LightboxDir = 'next' | 'prev' | 'fade'
+type LoaderPhase = 'loading' | 'exiting' | 'done'
+
+// Single editable constant for the owner profile intro loading screen
+const OWNER_PROFILE = {
+  name: 'Expedito',
+  initials: 'EH',
+  portraitSources: [
+    './andrew/picture/papa.jpg',
+    './andrew/papa.jpg',
+    './andrew/owner.jpg',
+  ],
+  backdropSrc: './andrew/tour/web/hero-dusk.jpg',
+} as const
+
+const LOADER_RING_RADIUS = 76
+const LOADER_RING_CIRCUMFERENCE = 2 * Math.PI * LOADER_RING_RADIUS
 
 interface LenisInstance {
   raf: (time: number) => void
@@ -89,7 +105,15 @@ export default function ExpeditoShowcaseApp() {
   const [failedVideos, setFailedVideos] = useState<Record<string, boolean>>({})
   const [videoDurations, setVideoDurations] = useState<Record<string, string>>({})
   const [previewVideoId, setPreviewVideoId] = useState<string | null>(null)
-  const [heroImgFailed, setHeroImgFailed] = useState(false)
+
+  // Owner Profile Loading Screen state (0% -> 100% SVG ring + cinematic auto-exposure)
+  const [loaderPhase, setLoaderPhase] = useState<LoaderPhase>('loading')
+  const [loaderProgress, setLoaderProgress] = useState(0)
+  const [portraitSrcIdx, setPortraitSrcIdx] = useState(0)
+  const [portraitFailed, setPortraitFailed] = useState(false)
+  const [loaderBgFailed, setLoaderBgFailed] = useState(false)
+  const [heroRevealed, setHeroRevealed] = useState(false)
+  const [pastHero, setPastHero] = useState(false)
 
   // Filters
   const [photoFilter, setPhotoFilter] = useState<PhotoRoomCategory>('All')
@@ -484,8 +508,84 @@ export default function ExpeditoShowcaseApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Lock body scroll & pause Lenis whenever 3D view or a fullscreen modal is open
-  const scrollLocked = viewMode === '3d' || lightboxIdx !== null || videoModalIdx !== null
+  // Owner Profile Loading Screen timing (min ~1.6s display, 3.0s failsafe, 0.5s fade-out, 0.2s reduced-motion)
+  useEffect(() => {
+    const reduced = isReducedMotion()
+    if (reduced) {
+      setLoaderProgress(100)
+      const tExit = window.setTimeout(() => {
+        setLoaderPhase('exiting')
+        setHeroRevealed(true)
+      }, 120)
+      const tDone = window.setTimeout(() => {
+        setLoaderPhase('done')
+      }, 340)
+      return () => {
+        window.clearTimeout(tExit)
+        window.clearTimeout(tDone)
+      }
+    }
+
+    const HOLD_DURATION_MS = 1850
+    const MAX_FAILSAFE_MS = 3000
+    const FADE_OUT_MS = 500
+    const startTime = performance.now()
+    let rafId = 0
+    let finished = false
+    let exitDoneTimer: number | null = null
+
+    const completeLoader = () => {
+      if (finished) return
+      finished = true
+      if (rafId) window.cancelAnimationFrame(rafId)
+      setLoaderProgress(100)
+      setLoaderPhase('exiting')
+      setHeroRevealed(true)
+      exitDoneTimer = window.setTimeout(() => {
+        setLoaderPhase('done')
+      }, FADE_OUT_MS)
+    }
+
+    const tick = (now: number) => {
+      if (finished) return
+      const elapsed = now - startTime
+      const t = Math.min(1, elapsed / HOLD_DURATION_MS)
+      // Smooth architectural ease-out-cubic progress curve
+      const eased = 1 - Math.pow(1 - t, 3)
+      setLoaderProgress(Math.round(eased * 100))
+      if (t >= 1) {
+        completeLoader()
+      } else {
+        rafId = window.requestAnimationFrame(tick)
+      }
+    }
+
+    rafId = window.requestAnimationFrame(tick)
+    const failsafeTimer = window.setTimeout(completeLoader, MAX_FAILSAFE_MS)
+
+    return () => {
+      finished = true
+      if (rafId) window.cancelAnimationFrame(rafId)
+      window.clearTimeout(failsafeTimer)
+      if (exitDoneTimer) window.clearTimeout(exitDoneTimer)
+    }
+  }, [])
+
+  // Track whether viewer has scrolled past the pure minimalist hero into the archive below
+  useEffect(() => {
+    if (viewMode !== 'archive') return
+    const onScroll = () => {
+      const threshold = Math.max(180, window.innerHeight * 0.42)
+      setPastHero(window.scrollY > threshold)
+    }
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [viewMode])
+
+  // Lock body scroll & pause Lenis whenever loading screen, 3D view, or a fullscreen modal is open
+  const scrollLocked =
+    loaderPhase === 'loading' || viewMode === '3d' || lightboxIdx !== null || videoModalIdx !== null
   useEffect(() => {
     document.body.classList.toggle('eh-lock-scroll', scrollLocked)
     try {
@@ -791,13 +891,120 @@ export default function ExpeditoShowcaseApp() {
     lightboxIdx !== null ? filteredPhotos[lightboxIdx] ?? null : null
   const currentModalVideo =
     videoModalIdx !== null ? filteredVideos[videoModalIdx] ?? null : null
+  const ringOffset =
+    LOADER_RING_CIRCUMFERENCE * (1 - Math.max(0, Math.min(100, loaderProgress)) / 100)
+  const showArchiveChrome =
+    loaderPhase === 'done' && viewMode === 'archive' && (pastHero || activeSection !== 'hero')
 
   return (
     <div className="eh-shell">
       {/* =================================================================
-          2. FIXED TOP PILL NAVIGATION (Visible in Archive Mode)
+          1. GALLERY-GRADE OWNER PROFILE LOADING SCREEN (INTRO SEQUENCE)
          ================================================================= */}
-      <div className={`eh-nav-wrap ${viewMode === '3d' ? 'is-hidden' : ''}`}>
+      {loaderPhase !== 'done' && (
+        <div
+          className={`eh-loader ${loaderPhase === 'exiting' ? 'is-exiting' : ''}`}
+          role="status"
+          aria-live="polite"
+          aria-label="Loading Expedito House"
+        >
+          {!loaderBgFailed && (
+            <img
+              src={OWNER_PROFILE.backdropSrc}
+              alt=""
+              aria-hidden="true"
+              className="eh-loader-bg"
+              onError={() => setLoaderBgFailed(true)}
+            />
+          )}
+          <div className="eh-loader-grid" aria-hidden="true" />
+          <div className="eh-loader-vignette" aria-hidden="true" />
+          <div className="eh-loader-sweep" aria-hidden="true" />
+          <div className="eh-loader-frame" aria-hidden="true" />
+
+          <div className="eh-loader-core">
+            <div className="eh-loader-avatar-wrap">
+              <div className="eh-loader-aura" aria-hidden="true" />
+              {/* Precision architectural compass dial ring */}
+              <svg className="eh-loader-dial" viewBox="0 0 180 180" aria-hidden="true">
+                <circle
+                  cx="90"
+                  cy="90"
+                  r="86"
+                  fill="none"
+                  stroke="rgba(242, 238, 232, 0.24)"
+                  strokeWidth="1"
+                  strokeDasharray="2 9"
+                />
+              </svg>
+              {/* Terracotta SVG progress ring (0% -> 100%) */}
+              <svg className="eh-loader-ring" viewBox="0 0 164 164" aria-hidden="true">
+                <circle
+                  cx="82"
+                  cy="82"
+                  r={LOADER_RING_RADIUS}
+                  className="eh-loader-ring-track"
+                />
+                <circle
+                  cx="82"
+                  cy="82"
+                  r={LOADER_RING_RADIUS}
+                  className="eh-loader-ring-fill"
+                  strokeDasharray={LOADER_RING_CIRCUMFERENCE}
+                  strokeDashoffset={ringOffset}
+                />
+              </svg>
+
+              <div className="eh-loader-portrait">
+                {!portraitFailed ? (
+                  <img
+                    src={OWNER_PROFILE.portraitSources[portraitSrcIdx]}
+                    alt={`Owner ${OWNER_PROFILE.name}`}
+                    onError={() => {
+                      if (portraitSrcIdx < OWNER_PROFILE.portraitSources.length - 1) {
+                        setPortraitSrcIdx((i) => i + 1)
+                      } else {
+                        setPortraitFailed(true)
+                      }
+                    }}
+                  />
+                ) : (
+                  <div className="eh-loader-monogram" aria-hidden="true">
+                    {OWNER_PROFILE.initials}
+                  </div>
+                )}
+                <div className="eh-loader-portrait-glint" aria-hidden="true" />
+              </div>
+            </div>
+
+            <div className="eh-loader-eyebrow">WELCOME TO</div>
+            <h2 className="eh-loader-title">EXPEDITO HOUSE</h2>
+            <p className="eh-loader-sub">Catalunan Grande · Davao City</p>
+
+            <div className="eh-loader-owner-pill">
+              <span className="eh-loader-owner-dot" aria-hidden="true" />
+              <span>Owner: {OWNER_PROFILE.name}</span>
+            </div>
+
+            <div className="eh-loader-progress-meta" aria-hidden="true">
+              <div className="eh-loader-bar-track">
+                <div
+                  className="eh-loader-bar-fill"
+                  style={{ width: `${loaderProgress}%` }}
+                />
+              </div>
+              <span className="eh-loader-pct">{loaderProgress}%</span>
+            </div>
+          </div>
+
+          <footer className="eh-loader-foot">Developed by Lizandro Mamusog</footer>
+        </div>
+      )}
+
+      {/* =================================================================
+          2. FIXED TOP PILL NAVIGATION (Appears when browsing Archive sections)
+         ================================================================= */}
+      <div className={`eh-nav-wrap ${!showArchiveChrome ? 'is-hidden' : ''}`}>
         <nav className="eh-nav" aria-label="Primary showcase navigation">
           <a
             href="#hero"
@@ -905,155 +1112,39 @@ export default function ExpeditoShowcaseApp() {
         aria-hidden={viewMode === '3d'}
       >
         {/* ---------------------------------------------------------------
-            3. HERO (#hero) — WARM SAND EDITORIAL LANDING
+            3. ULTRA-MINIMALIST HERO LANDING SCREEN (#hero)
            --------------------------------------------------------------- */}
-        <section id="hero" className="eh-hero-stage" aria-label="Expedito House overview">
+        <section id="hero" className="eh-hero-stage" aria-label="Expedito House entry">
           <div className="eh-hero">
-            <div className="eh-hero-inner">
-              <div className="eh-hero-copy">
-                <div className="eh-eyebrow">
-                  <span className="eh-eyebrow-dot" aria-hidden="true" />
-                  <span>CATALUNAN GRANDE · DAVAO CITY</span>
-                </div>
+            <div className={`eh-hero-minimal ${heroRevealed ? 'is-revealed' : ''}`}>
+              <h1 className="eh-hero-title" aria-label="Expedito House">
+                <span className="eh-hero-line eh-hero-line-light" aria-hidden="true">
+                  {splitChars('EXPEDITO', 0)}
+                </span>
+                <span className="eh-hero-line eh-hero-line-bold" aria-hidden="true">
+                  {splitChars('HOUSE', 8)}
+                </span>
+              </h1>
 
-                <h1 className="eh-hero-title" aria-label="Expedito House">
-                  <span className="eh-hero-line eh-hero-line-light" aria-hidden="true">
-                    {splitChars('EXPEDITO', 0)}
-                  </span>
-                  <span className="eh-hero-line eh-hero-line-bold" aria-hidden="true">
-                    {splitChars('HOUSE', 8)}
-                  </span>
-                </h1>
-
-                <p className="eh-hero-desc">
-                  Explore the full 3-level interactive 3D architectural recreation — or browse the
-                  complete separated archive of {photos.length} real house photos and{' '}
-                  {videos.length} walkthrough video clips.
-                </p>
-
-                {/* Quick Jump Stats Bar (3 clean pills) */}
-                <div className="eh-hero-stats" role="group" aria-label="Media showcase shortcuts">
-                  <button
-                    type="button"
-                    className="eh-stat-pill is-primary"
-                    onClick={() => open3dView({ type: 'node', nodeId: 1 })}
-                  >
-                    <span className="eh-stat-icon" aria-hidden="true">
-                      <Box size={16} strokeWidth={2} />
-                    </span>
-                    <span className="eh-stat-text">
-                      <span className="eh-stat-title">3D Model</span>
-                      <span className="eh-stat-sub">3-Level Interactive Tour</span>
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="eh-stat-pill"
-                    onClick={() =>
-                      goToArchiveSection('photos', {
-                        toastText: `Photos · ${photos.length} Real House Photos`,
-                      })
-                    }
-                  >
-                    <span className="eh-stat-icon" aria-hidden="true">
-                      <ImageIcon size={16} strokeWidth={2} />
-                    </span>
-                    <span className="eh-stat-text">
-                      <span className="eh-stat-title">{photos.length} Real Photos</span>
-                      <span className="eh-stat-sub">Pictures Only Archive</span>
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="eh-stat-pill"
-                    onClick={() =>
-                      goToArchiveSection('videos', {
-                        toastText: `Videos · ${videos.length} Walkthrough Clips`,
-                      })
-                    }
-                  >
-                    <span className="eh-stat-icon" aria-hidden="true">
-                      <Film size={16} strokeWidth={2} />
-                    </span>
-                    <span className="eh-stat-text">
-                      <span className="eh-stat-title">{videos.length} Video Clips</span>
-                      <span className="eh-stat-sub">Walkthrough Clips Only</span>
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Architectural Hero Frame */}
-              <div className="eh-hero-visual">
-                <div className="eh-hero-frame">
-                  {!heroImgFailed ? (
-                    <img
-                      src="./andrew/tour/web/hero-dusk.jpg"
-                      alt="Expedito House twilight architectural exterior in Catalunan Grande, Davao City"
-                      onError={() => setHeroImgFailed(true)}
-                    />
-                  ) : (
-                    <div className="eh-media-placeholder">
-                      <strong>Expedito House · Twilight</strong>
-                      <span>Place assets in ./andrew/ or click Load Folder above.</span>
-                    </div>
-                  )}
-                  <div className="eh-hero-frame-badge">
-                    <div className="eh-hero-frame-meta">
-                      <span className="eh-hero-frame-kicker">Interactive 3-Level Model</span>
-                      <span className="eh-hero-frame-name">
-                        Lower Closet · Ground Floor · 2F Loft &amp; Balcony
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="eh-hero-frame-btn"
-                      onClick={() => open3dView({ type: 'node', nodeId: 1 })}
-                    >
-                      Launch 3D
-                    </button>
-                  </div>
-                </div>
-
-                <div className="eh-hero-split-strip">
-                  <div className="eh-hero-mini">
-                    <span className="eh-hero-mini-num">03</span>
-                    <span className="eh-hero-mini-label">Split Architectural Levels</span>
-                  </div>
-                  <div className="eh-hero-mini">
-                    <span className="eh-hero-mini-num">{photos.length}</span>
-                    <span className="eh-hero-mini-label">Separated Real Photos</span>
-                  </div>
-                  <div className="eh-hero-mini">
-                    <span className="eh-hero-mini-num">{videos.length}</span>
-                    <span className="eh-hero-mini-label">HD Walkthrough Videos</span>
-                  </div>
-                </div>
-              </div>
+              <button
+                type="button"
+                className="eh-enter-btn"
+                onClick={() => open3dView({ type: 'node', nodeId: 1 })}
+              >
+                <span>ENTER</span>
+                <span className="eh-enter-arrow" aria-hidden="true">
+                  →
+                </span>
+              </button>
             </div>
 
-            <footer className="eh-hero-foot">
-              <div className="eh-hero-credit">
-                Developed by <strong>Lizandro Mamusog</strong>
-              </div>
-              <div className="eh-hero-hint" aria-label="Keyboard shortcuts">
-                <span>Press</span>
-                <kbd className="eh-kbd">1</kbd>–<kbd className="eh-kbd">9</kbd>
-                <span>Rooms</span>
-                <span>·</span>
-                <kbd className="eh-kbd">P</kbd>
-                <span>Photos</span>
-                <span>·</span>
-                <kbd className="eh-kbd">V</kbd>
-                <span>Videos</span>
-              </div>
+            <footer className="eh-hero-credit-edge">
+              Developed by <strong>Lizandro Mamusog</strong>
             </footer>
           </div>
         </section>
 
-        {/* Subtle Warm Sand -> Dark Transition Strip */}
+        {/* Hairline Architectural Divider */}
         <div className="eh-sand-strip" aria-hidden="true" />
 
         {/* ---------------------------------------------------------------
@@ -1702,6 +1793,8 @@ export default function ExpeditoShowcaseApp() {
          ================================================================= */}
       <div
         className={`eh-qj-root ${viewMode === '3d' ? 'is-in-3d' : ''} ${
+          loaderPhase !== 'done' ||
+          (viewMode === 'archive' && !pastHero && activeSection === 'hero') ||
           (viewMode === '3d' && (tourUiHidden || earthOverlayOpen)) ||
           lightboxIdx !== null ||
           videoModalIdx !== null
