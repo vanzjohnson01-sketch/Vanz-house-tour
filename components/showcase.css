@@ -53,7 +53,7 @@ body.eh-lock-scroll {
   font-family: inherit;
 }
 
-.eh-shell button {
+.eh-shell :where(button) {
   border: 0;
   background: none;
   color: inherit;
@@ -743,18 +743,65 @@ body.eh-lock-scroll {
   content: "";
   position: absolute;
   inset: 0;
+  z-index: 2;
   background-image:
-    linear-gradient(to right, rgba(242, 238, 232, 0.042) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(242, 238, 232, 0.042) 1px, transparent 1px);
+    linear-gradient(to right, rgba(242, 238, 232, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(242, 238, 232, 0.05) 1px, transparent 1px);
   background-size: 88px 88px;
   pointer-events: none;
-  mask-image: radial-gradient(ellipse 82% 74% at 50% 48%, #000 32%, transparent 100%);
-  -webkit-mask-image: radial-gradient(ellipse 82% 74% at 50% 48%, #000 32%, transparent 100%);
+  mask-image: radial-gradient(ellipse 84% 76% at 50% 48%, #000 32%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 84% 76% at 50% 48%, #000 32%, transparent 100%);
+}
+
+/* Full-bleed Papa cinematic background photo with warm architectural exposure */
+.eh-hero-bg-photo {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 52% 26%;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+  transform: scale(1.07);
+  filter: brightness(0.36) contrast(1.12) saturate(0.78);
+  transition:
+    opacity 0.9s var(--ease),
+    transform 1.4s var(--ease),
+    filter 1.2s var(--ease);
+}
+
+.eh-hero-bg-photo.is-revealed {
+  opacity: 1;
+  transform: scale(1.02);
+  filter: brightness(0.62) contrast(1.08) saturate(0.94);
+  animation: ehHeroPhotoBreath 22s ease-in-out 1.4s infinite alternate;
+}
+
+@keyframes ehHeroPhotoBreath {
+  from {
+    transform: scale(1.02);
+  }
+  to {
+    transform: scale(1.075);
+  }
+}
+
+.eh-hero-bg-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 64% 58% at 50% 46%, rgba(21, 18, 15, 0.36) 0%, rgba(21, 18, 15, 0.68) 65%, rgba(21, 18, 15, 0.9) 100%),
+    linear-gradient(180deg, rgba(21, 18, 15, 0.56) 0%, rgba(21, 18, 15, 0.24) 44%, rgba(21, 18, 15, 0.86) 100%);
 }
 
 .eh-hero-minimal {
   position: relative;
-  z-index: 2;
+  z-index: 3;
   width: 100%;
   max-width: 980px;
   display: flex;
@@ -770,6 +817,7 @@ body.eh-lock-scroll {
   letter-spacing: -0.035em;
   color: var(--lt);
   text-transform: uppercase;
+  text-shadow: 0 10px 38px rgba(0, 0, 0, 0.55);
 }
 
 .eh-hero-line {
@@ -874,11 +922,12 @@ body.eh-lock-scroll {
   bottom: calc(22px + env(safe-area-inset-bottom, 0px));
   left: 50%;
   transform: translateX(-50%);
-  z-index: 2;
+  z-index: 3;
   font-size: 11.5px;
   font-weight: 400;
   letter-spacing: 0.08em;
-  color: rgba(242, 238, 232, 0.38);
+  color: rgba(242, 238, 232, 0.52);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.7);
   white-space: nowrap;
   pointer-events: none;
 }
@@ -2132,6 +2181,12 @@ body.eh-lock-scroll {
   }
   .eh-loader-portrait img {
     transform: scale(1.2) !important;
+  }
+  .eh-hero-bg-photo,
+  .eh-hero-bg-photo.is-revealed {
+    animation: none !important;
+    transform: none !important;
+    transition: opacity 0.2s ease !important;
   }
   .eh-char,
   .eh-enter-btn {

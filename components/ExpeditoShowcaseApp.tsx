@@ -35,16 +35,16 @@ type ViewMode = 'archive' | '3d'
 type LightboxDir = 'next' | 'prev' | 'fade'
 type LoaderPhase = 'loading' | 'exiting' | 'done'
 
-// Single editable constant for the owner profile intro loading screen
+// Single editable constant for the owner profile intro loading screen & hero background
 const OWNER_PROFILE = {
   name: 'Expedito',
   initials: 'EH',
   portraitSources: [
-    './andrew/picture/papa.jpg',
     './andrew/papa.jpg',
+    './andrew/picture/papa.jpg',
     './andrew/owner.jpg',
   ],
-  backdropSrc: './andrew/tour/web/hero-dusk.jpg',
+  backdropSrc: './andrew/papa.jpg',
 } as const
 
 const LOADER_RING_RADIUS = 76
@@ -112,6 +112,7 @@ export default function ExpeditoShowcaseApp() {
   const [portraitSrcIdx, setPortraitSrcIdx] = useState(0)
   const [portraitFailed, setPortraitFailed] = useState(false)
   const [loaderBgFailed, setLoaderBgFailed] = useState(false)
+  const [heroBgFailed, setHeroBgFailed] = useState(false)
   const [heroRevealed, setHeroRevealed] = useState(false)
   const [pastHero, setPastHero] = useState(false)
 
@@ -1116,6 +1117,17 @@ export default function ExpeditoShowcaseApp() {
            --------------------------------------------------------------- */}
         <section id="hero" className="eh-hero-stage" aria-label="Expedito House entry">
           <div className="eh-hero">
+            {!heroBgFailed && (
+              <img
+                src={OWNER_PROFILE.portraitSources[portraitSrcIdx]}
+                alt=""
+                aria-hidden="true"
+                className={`eh-hero-bg-photo ${heroRevealed ? 'is-revealed' : ''}`}
+                onError={() => setHeroBgFailed(true)}
+              />
+            )}
+            <div className="eh-hero-bg-scrim" aria-hidden="true" />
+
             <div className={`eh-hero-minimal ${heroRevealed ? 'is-revealed' : ''}`}>
               <h1 className="eh-hero-title" aria-label="Expedito House">
                 <span className="eh-hero-line eh-hero-line-light" aria-hidden="true">
